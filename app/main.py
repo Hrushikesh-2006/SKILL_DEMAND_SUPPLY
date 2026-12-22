@@ -68,6 +68,13 @@ def json_safe(value: Any) -> Any:
         except (ValueError, TypeError): pass
     return value
 
+@app.get("/api/evidence/readiness")
+def evidence_readiness_endpoint():
+    """Report data prerequisites without presenting unsupported estimates as facts."""
+    from app.evidence_readiness import evidence_readiness
+    return evidence_readiness(DATA)
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "scope": "India", "datasets": {k: coverage(load(k), k) for k in FILES}}
