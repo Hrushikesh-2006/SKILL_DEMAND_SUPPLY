@@ -112,7 +112,7 @@ def overview():
         result["metrics"]["training_records"] = int(len(training))
         result["metrics"]["training_completions"] = int(training["completions"].fillna(0).sum()) if "completions" in training else None
     result["interpretation"] = "Online postings, worker survey observations, and training outputs are separate indicators. Do not calculate a gap ratio unless denominators, periods, and geographic coverage are comparable."
-    return result
+    return json_safe(result)
 
 def _filter_records(df: pd.DataFrame, role: str | None = None, location: str | None = None,
                    experience: str | None = None, source: str | None = None,
@@ -214,7 +214,9 @@ def internship_search(query: str | None = None, location: str | None = None, ski
     if df.empty:return {"status":"awaiting_data","total":0,"items":[]}
     for col,val in (("role",query),("location",location),("skills",skill)):
         if val and col in df:df=df[df[col].fillna("").astype(str).str.casefold().str.contains(val.casefold(),regex=False)]
-    return {"status":"available","total":int(len(df)),"items":records(df.head(300))}
+    raw=len(df)
+    df=df.dropna(subset=["internship_id"]).drop_duplicates("internship_id")
+    return {"status":"available","total":len(df),"raw_rows":raw,"items":records(df.head(300))}
 
 SKILL_ALIASES = {"ms excel":"Microsoft Excel","microsoft excel":"Microsoft Excel","excel":"Microsoft Excel","js":"JavaScript","javascript":"JavaScript","java":"Java","powerbi":"Power BI","power bi":"Power BI","sql":"SQL","py":"Python","python 3":"Python"}
 TECH_TERMS = ("software","developer","engineer","data"," it","technology","cyber","cloud","machine learning","ai ","qa ","devops","network","programmer")
@@ -275,7 +277,8 @@ def skills_demand(role: str | None = None, sector: str | None = None, location: 
         for item in re.split(r"[|,;]",str(raw)):
             skill=canonical_skill(item)
             if skill:
-                names.setdefault(skill,set()).add(pid)
+                if pid in names.setdefault(skill,set()):continue
+                names[skill].add(pid)
                 status=status_counts.setdefault(skill,{"required":0,"preferred":0,"unspecified":0})
                 status[skill_requirement_status(description,skill)] += 1
     rows=[]
@@ -286,7 +289,7 @@ def skills_demand(role: str | None = None, sector: str | None = None, location: 
     rows.sort(key=lambda x:(-x["postings"],x["skill"].casefold()))
     valid=parsed.dropna()
     sources=sorted(df.get("source",pd.Series(["Internshala"]*len(df),index=df.index)).dropna().astype(str).unique().tolist())
-    coverage={"total_records":int(len(df)),"with_usable_skill_data":denominator,"without_usable_skill_data":int(df[id_col].nunique()-denominator) if id_col in df else int(len(df)-denominator),"dates_available":int(valid.shape[0]),"earliest_date":valid.min().date().isoformat() if len(valid) else None,"latest_date":valid.max().date().isoformat() if len(valid) else None,"sources":sources,"market_basis":"Observed postings with supplied skill tags; salary-only tables excluded."}
+    coverage={"raw_rows":len(df),"total_records":int(ids.nunique()),"with_usable_skill_data":denominator,"without_usable_skill_data":int(df[id_col].nunique()-denominator) if id_col in df else int(len(df)-denominator),"dates_available":int(valid.shape[0]),"earliest_date":valid.min().date().isoformat() if len(valid) else None,"latest_date":valid.max().date().isoformat() if len(valid) else None,"sources":sources,"market_basis":"Observed postings with supplied skill tags; salary-only tables excluded."}
     # Rise requires two consecutive, fully observed three-month windows with the
     # same source and >=30 skill-bearing records in each. Missing months are never zero-filled.
     rising=[]; rising_status="Insufficient history to compare periods"
@@ -500,11 +503,18 @@ def internships():
     df = load("internships")
     if df.empty:
         return {"status": "awaiting_data"}
+    raw=len(df)
+    # Do not pick an arbitrary application or stipend figure across conflicting rows.
+    groups=df.groupby("internship_id")
+    conflicts=groups["applications"].nunique().gt(1)
+    df=groups.first()
+    for field in ("applications","stipend_min_inr","stipend_max_inr"):
+        df.loc[groups[field].nunique().gt(1),field]=None
     applications = pd.to_numeric(df.get("applications"), errors="coerce")
     stipend_min = pd.to_numeric(df.get("stipend_min_inr"), errors="coerce").dropna()
     stipend_max = pd.to_numeric(df.get("stipend_max_inr"), errors="coerce").dropna()
     top_roles = df.groupby("role").size().sort_values(ascending=False).head(10)
-    return {"status": "available", "records": int(len(df)), "application_records": int(applications.notna().sum()), "applications_total": int(applications.sum()), "applications_median_per_record": float(applications.median()), "stipend_period": "unspecified in source", "stipend_min_median_raw_inr": float(stipend_min.median()) if len(stipend_min) else None, "stipend_max_median_raw_inr": float(stipend_max.median()) if len(stipend_max) else None, "top_roles": [{"role": k, "listings": int(v)} for k, v in top_roles.items()]}
+    return {"status":"available","raw_rows":raw,"conflicting_application_ids":int(conflicts.sum()),"records":len(df),"application_records": int(applications.notna().sum()), "applications_total": int(applications.sum()) if applications.notna().any() else None, "applications_median_per_record": float(applications.median()) if applications.notna().any() else None, "stipend_period": "unspecified in source", "stipend_min_median_raw_inr": float(stipend_min.median()) if len(stipend_min) else None, "stipend_max_median_raw_inr": float(stipend_max.median()) if len(stipend_max) else None, "top_roles": [{"role": k, "listings": int(v)} for k, v in top_roles.items()]}
 
 @app.get("/api/posted-salary-sample")
 def posted_salary_sample():

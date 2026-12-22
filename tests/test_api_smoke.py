@@ -40,3 +40,13 @@ class ApiSmokeTests(unittest.TestCase):
 
     def test_unknown_export(self):
         self.assertEqual(self.client.get("/api/powerbi/exports/unknown").status_code, 404)
+
+    def test_missing_salary_and_duplicate_internships(self):
+        (main.DATA/'job_postings.csv').write_text('role,salary_monthly_inr\nExample,\n')
+        self.assertIsNone(self.client.get('/api/overview').json()['metrics']['median_posted_salary_inr_month'])
+        (main.DATA/'internships.csv').write_text(
+            'internship_id,role,skills,applications,stipend_min_inr,stipend_max_inr\n'
+            '1,Sales,Excel,4,,\n1,Sales,Excel,5,,\n2,Sales,Excel,7,,\n')
+        summary=self.client.get('/api/internships').json()
+        self.assertEqual((summary['raw_rows'],summary['records'],summary['applications_total']),(3,2,7))
+        self.assertEqual(self.client.get('/api/internship-search').json()['total'],2)
