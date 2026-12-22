@@ -32,8 +32,17 @@ def powerbi_export(name:str):
 FILES = {"demand": "job_postings.csv", "supply": "worker_supply.csv", "training": "training_supply.csv"}
 BENCHMARKS = {"skill_market": "skill_demand_benchmarks.csv", "pay_benchmarks": "salary_benchmarks.csv", "internships": "internships.csv", "posted_salary_samples": "posted_salary_samples.csv"}
 
-@lru_cache(maxsize=8)
+from threading import Lock
+
+_load_lock = Lock()
+
 def load(kind: str) -> pd.DataFrame:
+    # Coalesce concurrent cold reads of large CSV files.
+    with _load_lock:
+        return _cached_load(kind)
+
+@lru_cache(maxsize=8)
+def _cached_load(kind: str) -> pd.DataFrame:
     filename = FILES.get(kind, BENCHMARKS.get(kind))
     if filename is None:
         raise HTTPException(status_code=404, detail="Unknown dataset")
@@ -41,9 +50,11 @@ def load(kind: str) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame()
     try:
-        return pd.read_csv(path)
+        return pd.read_csv(path, low_memory=False, dtype={"posting_id":str})
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not read {path.name}: {exc}") from exc
+
+load.cache_clear = _cached_load.cache_clear
 
 def coverage(df: pd.DataFrame, kind: str) -> dict[str, Any]:
     result = {"status": "available" if not df.empty else "awaiting_data", "rows": int(len(df)), "file": FILES[kind]}
@@ -150,7 +161,11 @@ def explorer_roles(location: str | None = None, experience: str | None = None,
     if df.empty: return {"status":"available", "total":0, "items":[]}
     out = df.groupby("role", dropna=True).agg(postings=("posting_id","nunique"), employers=("employer","nunique"), salary_samples=("salary_monthly_inr", "count")).reset_index() if "posting_id" in df and "employer" in df and "salary_monthly_inr" in df else df.groupby("role").size().rename("postings").reset_index()
     if "salary_monthly_inr" in df:
-        stats=df.assign(salary_monthly_inr=pd.to_numeric(df["salary_monthly_inr"], errors="coerce")).groupby("role")["salary_monthly_inr"].agg(median_inr_month="median",p25_inr_month=lambda x:x.quantile(.25),p75_inr_month=lambda x:x.quantile(.75)).reset_index()
+        pay = pd.to_numeric(df["salary_monthly_inr"], errors="coerce")
+        if "currency" in df:
+            pay = pay.where(df.currency.eq("INR"))
+        stats = pay.groupby(df.role).quantile([.25,.5,.75]).unstack().rename(
+            columns={.25:"p25_inr_month",.5:"median_inr_month",.75:"p75_inr_month"})
         out=out.merge(stats,on="role",how="left")
     out=out.sort_values("postings",ascending=False).head(150)
     return {"status":"available", "total":int(len(df)), "items":records(out)}
@@ -163,14 +178,14 @@ def explorer_role(role: str = Query(min_length=1), location: str | None = None, 
     if df.empty:return {"status":"available", "items":[], "skills":[], "employers":[], "note":"No matching supplied job records."}
     skills={};
     for _,row in df.iterrows():
-        for skill in str(row.get("tags_and_skills") or "").split("|"):
+        for skill in (str(row.get("tags_and_skills")).split("|") if pd.notna(row.get("tags_and_skills")) else []):
             skill=skill.strip()
             if skill:skills[skill]=skills.get(skill,0)+1
     top_skills=sorted(({"skill":k,"postings":v} for k,v in skills.items()),key=lambda x:(-x["postings"],x["skill"]))[:20]
     excerpt_col=next((x for x in ("job_description","description","jd_text","description_text") if x in df),None)
     excerpts=[]
     for _,r in df[df.get("source_url",pd.Series(index=df.index,dtype=str)).fillna("").ne("")].head(20).iterrows():
-        excerpt=str(r.get(excerpt_col) or "")[:700] if excerpt_col else ""
+        excerpt=str(r.get(excerpt_col))[:700] if excerpt_col and pd.notna(r.get(excerpt_col)) else ""
         excerpts.append({"record_id":r.get("posting_id"),"employer":r.get("employer"),"experience":r.get("experience_band"),"source":r.get("source"),"url":r.get("source_url"),"excerpt":excerpt or "This source record contains role metadata; no job description text was supplied in this table."})
     employers=df["employer"].dropna().astype(str); employers=employers[employers.str.strip().ne("")]
     return json_safe({"status":"available","role":role,"postings":int(df["posting_id"].nunique()) if "posting_id" in df else int(len(df)),"salary_samples":int(pd.to_numeric(df.get("salary_monthly_inr"),errors="coerce").notna().sum()),"employers":sorted(employers.value_counts().head(15).to_dict().items(),key=lambda x:-x[1]),"skills":top_skills,"records":excerpts,"sources":sorted(df["source"].dropna().astype(str).unique().tolist()) if "source" in df else []})
@@ -402,6 +417,7 @@ def geography(level: str = Query(default="state", pattern="^(state|district|city
     if df.empty or (level not in df and not (level == "city" and "city" in df)):
         return {"status": "awaiting_data", "level": level, "items": []}
     df = df[df[level].notna() & df[level].astype(str).str.strip().ne("")]
+    df = df[df[level].astype(str).str.fullmatch(r"[A-Za-z][A-Za-z .()/&'-]{1,44}")]
     if df.empty:
         return {"status": "awaiting_data", "level": level, "items": []}
     result = df.groupby(level, dropna=True).size().rename("postings").reset_index().sort_values("postings", ascending=False)

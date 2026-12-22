@@ -18,3 +18,17 @@
 .theme-dark .recharts-text{fill:#cbd5e1}
 .theme-dark .recharts-default-tooltip{color:#172033}
 .v2-workspace{min-height:420px}.v2-workspace .ask{margin:24px 0}.v2-workspace .evidence-card{border-radius:12px;margin:12px 0;padding:16px}
+.access{max-width:570px;margin:32px auto;overflow-wrap:anywhere}
+.access form,.access label,.geo label{display:grid;gap:12px;margin:14px 0}
+.access button,.geo button{background:#087569;border:none;padding:13px 18px;color:white;font-weight:650;cursor:pointer;border-radius:10px}
+.access button.secondary{background:transparent;color:inherit;text-decoration:underline}
+.access input,.access select,.geo select{width:100%;min-width:0;padding:12px;border:1px solid #9cb1bc;border-radius:9px}
+.geo{display:grid;grid-template-columns:1.6fr minmax(0,1fr);gap:24px;align-items:center}
+.geo svg{width:100%;background:linear-gradient(145deg,#091b36,#103857);border-radius:18px}
+@media(max-width:760px){.geo{grid-template-columns:minmax(0,1fr)}}
+.states button{background:transparent;border:0;display:block;color:inherit;width:100%;text-align:left;padding:10px;cursor:pointer}.states meter{display:block;width:100%;accent-color:teal}
+.navigator-wrap,.navigator-wrap *{min-width:0;overflow-wrap:anywhere}
+.navigator-wrap select,.navigator-wrap input{max-width:100%}
+.navigator-wrap .table-wrap{overflow-x:auto}
+@media(max-width:700px){.navigator-wrap :is(.navigator-hero,.navigator-profile,.compare-grid,.skill-filters,.compare-controls){grid-template-columns:minmax(0,1fr)}.navigator-tabs{overflow-x:auto}}
+.theme-dark :is(.navigator-profile,.interview-card,.quiz-card,.recommendation-grid article,.roadmap-facts article,.roadmap-steps article){background:#162a42;color:#e5f3ff}
