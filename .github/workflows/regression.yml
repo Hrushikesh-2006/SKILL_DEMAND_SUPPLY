@@ -41,7 +41,7 @@ jobs:
       - name: Smoke test container
         run: |
           docker run -d --name skillbridge-test -p 127.0.0.1:8000:8000 skillbridge-api:test
-          curl --fail --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/api/health
+          curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/api/health
       - name: Publish tested API image
         if: github.event_name == 'push' && github.ref == 'refs/heads/skill-demand-supply-v2'
         env:
