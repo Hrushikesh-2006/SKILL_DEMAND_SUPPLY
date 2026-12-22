@@ -32,8 +32,17 @@ def powerbi_export(name:str):
 FILES = {"demand": "job_postings.csv", "supply": "worker_supply.csv", "training": "training_supply.csv"}
 BENCHMARKS = {"skill_market": "skill_demand_benchmarks.csv", "pay_benchmarks": "salary_benchmarks.csv", "internships": "internships.csv", "posted_salary_samples": "posted_salary_samples.csv"}
 
-@lru_cache(maxsize=8)
+from threading import Lock
+
+_load_lock = Lock()
+
 def load(kind: str) -> pd.DataFrame:
+    # Coalesce concurrent cold reads of large CSV files.
+    with _load_lock:
+        return _cached_load(kind)
+
+@lru_cache(maxsize=8)
+def _cached_load(kind: str) -> pd.DataFrame:
     filename = FILES.get(kind, BENCHMARKS.get(kind))
     if filename is None:
         raise HTTPException(status_code=404, detail="Unknown dataset")
@@ -41,9 +50,11 @@ def load(kind: str) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame()
     try:
-        return pd.read_csv(path)
+        return pd.read_csv(path, low_memory=False, dtype={"posting_id":str})
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not read {path.name}: {exc}") from exc
+
+load.cache_clear = _cached_load.cache_clear
 
 def coverage(df: pd.DataFrame, kind: str) -> dict[str, Any]:
     result = {"status": "available" if not df.empty else "awaiting_data", "rows": int(len(df)), "file": FILES[kind]}
@@ -67,6 +78,13 @@ def json_safe(value: Any) -> Any:
         try: return value.item()
         except (ValueError, TypeError): pass
     return value
+
+@app.get("/api/evidence/readiness")
+def evidence_readiness_endpoint():
+    """Report data prerequisites without presenting unsupported estimates as facts."""
+    from app.evidence_readiness import evidence_readiness
+    return evidence_readiness(DATA)
+
 
 @app.get("/api/health")
 def health():
@@ -94,14 +112,17 @@ def overview():
         result["metrics"]["training_records"] = int(len(training))
         result["metrics"]["training_completions"] = int(training["completions"].fillna(0).sum()) if "completions" in training else None
     result["interpretation"] = "Online postings, worker survey observations, and training outputs are separate indicators. Do not calculate a gap ratio unless denominators, periods, and geographic coverage are comparable."
-    return result
+    return json_safe(result)
 
 def _filter_records(df: pd.DataFrame, role: str | None = None, location: str | None = None,
                    experience: str | None = None, source: str | None = None,
-                   sector: str | None = None, query: str | None = None) -> pd.DataFrame:
+                   sector: str | None = None, query: str | None = None, exact: bool = False) -> pd.DataFrame:
     """Apply case-insensitive filters only to fields present in the supplied records."""
     for field, value in (("role", role), ("experience_band", experience), ("source", source), ("sector", sector)):
         if value and field in df:
+            if field=="role" and exact:
+                df=df[df[field].eq(value)]
+                continue
             df = df[df[field].fillna("").astype(str).str.casefold().str.contains(value.casefold(), regex=False)]
     if location:
         cols = [c for c in ("city", "state", "location_raw") if c in df]
@@ -143,36 +164,44 @@ def explorer_roles(location: str | None = None, experience: str | None = None,
     if df.empty: return {"status":"available", "total":0, "items":[]}
     out = df.groupby("role", dropna=True).agg(postings=("posting_id","nunique"), employers=("employer","nunique"), salary_samples=("salary_monthly_inr", "count")).reset_index() if "posting_id" in df and "employer" in df and "salary_monthly_inr" in df else df.groupby("role").size().rename("postings").reset_index()
     if "salary_monthly_inr" in df:
-        stats=df.assign(salary_monthly_inr=pd.to_numeric(df["salary_monthly_inr"], errors="coerce")).groupby("role")["salary_monthly_inr"].agg(median_inr_month="median",p25_inr_month=lambda x:x.quantile(.25),p75_inr_month=lambda x:x.quantile(.75)).reset_index()
+        pay = pd.to_numeric(df["salary_monthly_inr"], errors="coerce")
+        if "currency" in df:
+            pay = pay.where(df.currency.eq("INR"))
+        stats = pay.groupby(df.role).quantile([.25,.5,.75]).unstack().rename(
+            columns={.25:"p25_inr_month",.5:"median_inr_month",.75:"p75_inr_month"})
         out=out.merge(stats,on="role",how="left")
     out=out.sort_values("postings",ascending=False).head(150)
     return {"status":"available", "total":int(len(df)), "items":records(out)}
 
 @app.get("/api/explorer/role")
-def explorer_role(role: str = Query(min_length=1), location: str | None = None, experience: str | None = None):
+def explorer_role(role: str = Query(min_length=1), location: str | None = None, experience: str | None = None,
+                  source: str | None = None, sector: str | None = None, query: str | None = None,
+                  exact: bool = True):
     df=load("demand")
     if df.empty:return {"status":"awaiting_data", "items":[]}
-    df=_filter_records(df, role=role, location=location, experience=experience)
+    df=_filter_records(df, role=role, location=location, experience=experience,source=source,sector=sector,query=query,exact=exact)
     if df.empty:return {"status":"available", "items":[], "skills":[], "employers":[], "note":"No matching supplied job records."}
     skills={};
     for _,row in df.iterrows():
-        for skill in str(row.get("tags_and_skills") or "").split("|"):
+        for skill in (str(row.get("tags_and_skills")).split("|") if pd.notna(row.get("tags_and_skills")) else []):
             skill=skill.strip()
             if skill:skills[skill]=skills.get(skill,0)+1
     top_skills=sorted(({"skill":k,"postings":v} for k,v in skills.items()),key=lambda x:(-x["postings"],x["skill"]))[:20]
     excerpt_col=next((x for x in ("job_description","description","jd_text","description_text") if x in df),None)
     excerpts=[]
     for _,r in df[df.get("source_url",pd.Series(index=df.index,dtype=str)).fillna("").ne("")].head(20).iterrows():
-        excerpt=str(r.get(excerpt_col) or "")[:700] if excerpt_col else ""
+        excerpt=str(r.get(excerpt_col))[:700] if excerpt_col and pd.notna(r.get(excerpt_col)) else ""
         excerpts.append({"record_id":r.get("posting_id"),"employer":r.get("employer"),"experience":r.get("experience_band"),"source":r.get("source"),"url":r.get("source_url"),"excerpt":excerpt or "This source record contains role metadata; no job description text was supplied in this table."})
-    employers=df["employer"].dropna().astype(str); employers=employers[employers.str.strip().ne("")]
+    employers=df.get("employer",pd.Series(dtype=str)).dropna().astype(str); employers=employers[employers.str.strip().ne("")]
     return json_safe({"status":"available","role":role,"postings":int(df["posting_id"].nunique()) if "posting_id" in df else int(len(df)),"salary_samples":int(pd.to_numeric(df.get("salary_monthly_inr"),errors="coerce").notna().sum()),"employers":sorted(employers.value_counts().head(15).to_dict().items(),key=lambda x:-x[1]),"skills":top_skills,"records":excerpts,"sources":sorted(df["source"].dropna().astype(str).unique().tolist()) if "source" in df else []})
 
 @app.get("/api/explorer/salary")
-def explorer_salary(role: str | None = None, location: str | None = None, experience: str | None = None):
+def explorer_salary(role: str | None = None, location: str | None = None, experience: str | None = None,
+                  source: str | None = None, sector: str | None = None, query: str | None = None,
+                  exact: bool = True):
     df=load("demand")
     if df.empty:return {"status":"awaiting_data","sample_size":0,"items":[]}
-    df=_filter_records(df,role=role,location=location,experience=experience)
+    df=_filter_records(df,role=role,location=location,experience=experience,source=source,sector=sector,query=query,exact=exact)
     df=df.assign(salary=pd.to_numeric(df.get("salary_monthly_inr"),errors="coerce"),currency=df.get("currency",pd.Series("",index=df.index)).fillna(""))
     df=df[df["salary"].notna() & df["currency"].str.upper().eq("INR")]
     if df.empty:return {"status":"available","sample_size":0,"items":[],"note":"No comparable disclosed monthly INR pay in the selected job records."}
@@ -185,7 +214,9 @@ def internship_search(query: str | None = None, location: str | None = None, ski
     if df.empty:return {"status":"awaiting_data","total":0,"items":[]}
     for col,val in (("role",query),("location",location),("skills",skill)):
         if val and col in df:df=df[df[col].fillna("").astype(str).str.casefold().str.contains(val.casefold(),regex=False)]
-    return {"status":"available","total":int(len(df)),"items":records(df.head(300))}
+    raw=len(df)
+    df=df.dropna(subset=["internship_id"]).drop_duplicates("internship_id")
+    return {"status":"available","total":len(df),"raw_rows":raw,"items":records(df.head(300))}
 
 SKILL_ALIASES = {"ms excel":"Microsoft Excel","microsoft excel":"Microsoft Excel","excel":"Microsoft Excel","js":"JavaScript","javascript":"JavaScript","java":"Java","powerbi":"Power BI","power bi":"Power BI","sql":"SQL","py":"Python","python 3":"Python"}
 TECH_TERMS = ("software","developer","engineer","data"," it","technology","cyber","cloud","machine learning","ai ","qa ","devops","network","programmer")
@@ -246,7 +277,8 @@ def skills_demand(role: str | None = None, sector: str | None = None, location: 
         for item in re.split(r"[|,;]",str(raw)):
             skill=canonical_skill(item)
             if skill:
-                names.setdefault(skill,set()).add(pid)
+                if pid in names.setdefault(skill,set()):continue
+                names[skill].add(pid)
                 status=status_counts.setdefault(skill,{"required":0,"preferred":0,"unspecified":0})
                 status[skill_requirement_status(description,skill)] += 1
     rows=[]
@@ -257,7 +289,7 @@ def skills_demand(role: str | None = None, sector: str | None = None, location: 
     rows.sort(key=lambda x:(-x["postings"],x["skill"].casefold()))
     valid=parsed.dropna()
     sources=sorted(df.get("source",pd.Series(["Internshala"]*len(df),index=df.index)).dropna().astype(str).unique().tolist())
-    coverage={"total_records":int(len(df)),"with_usable_skill_data":denominator,"without_usable_skill_data":int(df[id_col].nunique()-denominator) if id_col in df else int(len(df)-denominator),"dates_available":int(valid.shape[0]),"earliest_date":valid.min().date().isoformat() if len(valid) else None,"latest_date":valid.max().date().isoformat() if len(valid) else None,"sources":sources,"market_basis":"Observed postings with supplied skill tags; salary-only tables excluded."}
+    coverage={"raw_rows":len(df),"total_records":int(ids.nunique()),"with_usable_skill_data":denominator,"without_usable_skill_data":int(df[id_col].nunique()-denominator) if id_col in df else int(len(df)-denominator),"dates_available":int(valid.shape[0]),"earliest_date":valid.min().date().isoformat() if len(valid) else None,"latest_date":valid.max().date().isoformat() if len(valid) else None,"sources":sources,"market_basis":"Observed postings with supplied skill tags; salary-only tables excluded."}
     # Rise requires two consecutive, fully observed three-month windows with the
     # same source and >=30 skill-bearing records in each. Missing months are never zero-filled.
     rising=[]; rising_status="Insufficient history to compare periods"
@@ -297,11 +329,11 @@ def skill_recommendations(role: str = Query(min_length=1), location: str | None 
     found={}; usable_ids=set()
     for idx,row in df.iterrows():
         pid=str(row.get("posting_id") or idx)
-        tags=str(row.get("tags_and_skills") or "").strip()
+        tags=str(row.get("tags_and_skills")).strip() if pd.notna(row.get("tags_and_skills")) else ""
         if tags: usable_ids.add(pid)
         for raw in re.split(r"[|,;]",tags):
             skill=canonical_skill(raw)
-            if skill:found.setdefault(skill,set()).add(pid)
+            if skill and skill.casefold()!=role.casefold():found.setdefault(skill,set()).add(pid)
     known={canonical_skill(x).casefold() for x in current_skills.split("|") if x.strip()}
     status_pairs={canonical_skill(pair.split(":",1)[0]).casefold():pair.split(":",1)[1] for pair in statuses.split("|") if ":" in pair}
     candidates=[]
@@ -395,6 +427,7 @@ def geography(level: str = Query(default="state", pattern="^(state|district|city
     if df.empty or (level not in df and not (level == "city" and "city" in df)):
         return {"status": "awaiting_data", "level": level, "items": []}
     df = df[df[level].notna() & df[level].astype(str).str.strip().ne("")]
+    df = df[df[level].astype(str).str.fullmatch(r"[A-Za-z][A-Za-z .()/&'-]{1,44}")]
     if df.empty:
         return {"status": "awaiting_data", "level": level, "items": []}
     result = df.groupby(level, dropna=True).size().rename("postings").reset_index().sort_values("postings", ascending=False)
@@ -470,11 +503,18 @@ def internships():
     df = load("internships")
     if df.empty:
         return {"status": "awaiting_data"}
+    raw=len(df)
+    # Do not pick an arbitrary application or stipend figure across conflicting rows.
+    groups=df.groupby("internship_id")
+    conflicts=groups["applications"].nunique().gt(1)
+    df=groups.first()
+    for field in ("applications","stipend_min_inr","stipend_max_inr"):
+        df.loc[groups[field].nunique().gt(1),field]=None
     applications = pd.to_numeric(df.get("applications"), errors="coerce")
     stipend_min = pd.to_numeric(df.get("stipend_min_inr"), errors="coerce").dropna()
     stipend_max = pd.to_numeric(df.get("stipend_max_inr"), errors="coerce").dropna()
     top_roles = df.groupby("role").size().sort_values(ascending=False).head(10)
-    return {"status": "available", "records": int(len(df)), "application_records": int(applications.notna().sum()), "applications_total": int(applications.sum()), "applications_median_per_record": float(applications.median()), "stipend_period": "unspecified in source", "stipend_min_median_raw_inr": float(stipend_min.median()) if len(stipend_min) else None, "stipend_max_median_raw_inr": float(stipend_max.median()) if len(stipend_max) else None, "top_roles": [{"role": k, "listings": int(v)} for k, v in top_roles.items()]}
+    return {"status":"available","raw_rows":raw,"conflicting_application_ids":int(conflicts.sum()),"records":len(df),"application_records": int(applications.notna().sum()), "applications_total": int(applications.sum()) if applications.notna().any() else None, "applications_median_per_record": float(applications.median()) if applications.notna().any() else None, "stipend_period": "unspecified in source", "stipend_min_median_raw_inr": float(stipend_min.median()) if len(stipend_min) else None, "stipend_max_median_raw_inr": float(stipend_max.median()) if len(stipend_max) else None, "top_roles": [{"role": k, "listings": int(v)} for k, v in top_roles.items()]}
 
 @app.get("/api/posted-salary-sample")
 def posted_salary_sample():
@@ -493,11 +533,12 @@ def posted_salary_sample():
 def career_data():
     path=DATA/'future_outlook.json'
     if not path.exists(): return {}
-    return json.loads(path.read_text(encoding='utf-8'))
+    data=json.loads(path.read_text(encoding='utf-8'))
+    return data if data.get('status')=='insufficient_history' else {}
 
 @app.get('/api/future-outlook')
 def future_outlook():
-    return career_data() or {'status':'awaiting_data','message':'Run app/build_forecasts.py'}
+    return {'status':'insufficient_history','salary_validation':career_data().get('salary_validation'),'message':'No validated numeric forecast. Mixed source periods and undated postings prevent a comparable monthly backtest.'}
 
 @app.get('/api/roles')
 def roles():
@@ -509,58 +550,38 @@ def role_detail(role_id: str):
     if not found: raise HTTPException(status_code=404,detail='Role not found')
     return found
 
-@lru_cache(maxsize=1)
-def retriever():
-    docs_path=DATA/'career_knowledge.json'
-    if not docs_path.exists(): return None
-    from collections import Counter
-    docs=json.loads(docs_path.read_text(encoding='utf-8'))
-    tokens=[Counter(re.findall(r"[a-z0-9+#.]+",d['text'].casefold())) for d in docs]
-    return docs,tokens
-
 @app.get('/api/career-guide')
-def career_guide(query: str = Query(min_length=3,max_length=500)):
-    index=retriever()
-    if not index: return {'status':'awaiting_data','answer':'Career knowledge base is not built yet.','sources':[]}
-    from collections import Counter
-    docs,token_docs=index
-    q=Counter(re.findall(r"[a-z0-9+#.]+",query.casefold()))
-    # Local extractive TF-IDF-style retrieval: inverse document frequency weights
-    # query terms and cosine normalization ranks only supplied knowledge chunks.
-    n=max(1,len(token_docs)); df={term:sum(term in doc for doc in token_docs) for term in q}
-    qweights={term:count*(1+__import__('math').log((n+1)/(df.get(term,0)+1))) for term,count in q.items()}
-    qnorm=__import__('math').sqrt(sum(x*x for x in qweights.values())) or 1
-    scores=[]
-    for doc in token_docs:
-        weights={term:count*(1+__import__('math').log((n+1)/(sum(term in d for d in token_docs)+1))) for term,count in doc.items()}
-        norm=__import__('math').sqrt(sum(x*x for x in weights.values())) or 1
-        scores.append(sum(qweights.get(term,0)*weight for term,weight in weights.items())/(qnorm*norm))
-    top=sorted(range(len(scores)),key=lambda i:scores[i],reverse=True)[:3]
-    sources=[]
-    for i in top:
-        if scores[i] <= 0: continue
-        d=docs[int(i)]; role=next((r for r in career_data().get('roles',[]) if r['id']==d['doc_id']),{})
-        sources.append({'role_id':d['doc_id'],'title':d['title'],'relevance':round(float(scores[i]),3),'skills':role.get('skills',[]),'syllabus':role.get('modules',[]),'source':d['source'],'source_url':d['source_url']})
-    if not sources: return {'status':'no_match','answer':'No close role guide was found. Try a job title or skill present in the supplied job data.','sources':[],'job_evidence':[],'method':'Local extractive retrieval; no matching evidence.'}
-    titles=', '.join(s['title'] for s in sources)
-    answer=f"The closest India role guides for “{query}” are {titles}. Review their skills and syllabus below. Salary figures are sample-based scenarios, not promises."
-    # Supplement the role guide retrieval with original JD text when the supplied
-    # archive provides it. Skill-demand counts remain database-derived elsewhere.
-    job_evidence=[]
-    jobs=load('demand')
-    jd_col=next((c for c in ('job_description','description','jd_text') if c in jobs),None)
-    if jd_col and not jobs.empty:
-        terms=list(dict.fromkeys(re.findall(r"[a-z0-9+#.]{3,}",query.casefold())))[:8]
-        pattern='|'.join(re.escape(t) for t in terms)
-        descriptions=jobs[jd_col].fillna('').astype(str)
-        candidates=jobs[descriptions.str.contains(pattern,case=False,regex=True,na=False)].copy() if pattern else jobs.iloc[0:0]
-        if not candidates.empty:
-            candidates['_match']=descriptions.loc[candidates.index].str.casefold().apply(lambda d:sum(t in d for t in terms))
-            for _,row in candidates.sort_values('_match',ascending=False).head(3).iterrows():
-                raw=str(row.get(jd_col) or '').strip()
-                if raw:
-                    job_evidence.append({'excerpt':raw[:700], 'filename':row.get('source_dataset') or 'data/job_postings.csv', 'record_id':row.get('posting_id'), 'source':row.get('source'), 'url':row.get('source_url')})
-    method='Local extractive retrieval over supplied role guides and matching job description text; no external service is called.'
-    if job_evidence: answer += ' Matching job description excerpts are included below with record citations.'
-    else: answer += ' No relevant job description excerpt was found in the supplied records; the role guide is the available reference.'
-    return json_safe({'status':'available','method':method,'answer':answer,'sources':sources,'job_evidence':job_evidence,'generation':'local','gemini_status':'local_only'})
+def career_guide(query: str = Query(min_length=3,max_length=500), role: str = Query('',max_length=150),
+                 compare: str = Query('',max_length=150), location: str = Query('',max_length=100),
+                 experience: str = Query('',max_length=90), known: str = Query('',max_length=500),
+                 hours: int = Query(5,ge=1,le=80)):
+    from app.guidance import guidance
+    return json_safe(guidance(query,role,compare,location,experience,known,hours))
+
+
+@app.get('/api/regional')
+def regional(state: str = '', year: str = '2024-25'):
+    path=DATA/'official.json'
+    meta=json.loads(path.read_text()) if path.exists() else {}
+    file=DATA/'pmkvy.csv'
+    training=pd.read_csv(file) if file.exists() else pd.DataFrame()
+    states=sorted(training.state.unique()) if not training.empty else []
+    chosen=state or ('Telangana' if 'Telangana' in states else next(iter(states),''))
+    rows=training[(training.state==chosen)&(training.year==year)] if states else training
+    trades=DATA/'trades.json'
+    extra=DATA/'supplement.json'
+    return dict(states=states,state=chosen,year=year,items=records(rows),sources=meta,
+                supplement=json.loads(extra.read_text(encoding="utf-8")) if extra.exists() else None,
+                catalogue=json.loads(trades.read_text()) if trades.exists() else None)
+
+
+@app.get("/api/career-evidence")
+def career_evidence(query: str = Query(min_length=3, max_length=500)):
+    from app.evidence_retrieval import retrieve_evidence
+    try:
+        return json_safe(retrieve_evidence(query,data=DATA))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Evidence database unavailable")
+
+from app.auth import router as auth_router
+app.include_router(auth_router)

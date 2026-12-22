@@ -24,7 +24,7 @@ ROLES=[
 ]
 
 def loadcsv(name): return pd.read_csv(DATA/name, low_memory=False)
-jobs=loadcsv('job_postings.csv').fillna('')
+jobs=loadcsv('job_postings.csv')
 sal=loadcsv('posted_salary_samples.csv')
 sal['salary_mid_inr_month']=pd.to_numeric(sal.salary_mid_inr_month,errors='coerce')
 sal['posted_month']=pd.to_datetime(sal.posted_month,errors='coerce')
@@ -45,10 +45,11 @@ sal['year_month']=sal.posted_month.dt.to_period('M').astype(str)
 
 # Time-based ML validation: train on earlier postings, test on later 2026 postings.
 features=['role_family','seniority','experience_band','city','industry_category']
-model_summary={'status':'unavailable','model':'RandomForestRegressor','target':'monthly INR advertised salary midpoint','validation':'chronological holdout (latest available six months)'}
+model_summary={'status':'unavailable','model':'RandomForestRegressor','target':'monthly INR advertised salary midpoint','validation':'chronological holdout (latest fifth of available months)'}
 valid=sal.dropna(subset=['salary_mid_inr_month','posted_month']).copy()
-if len(valid)>200 and valid.posted_month.nunique()>1:
- cutoff=valid.posted_month.quantile(.8)
+if len(valid)>200 and valid.posted_month.nunique()>=12:
+ months=sorted(valid.posted_month.unique())
+ cutoff=months[int(.8*len(months))]
  train=valid[valid.posted_month<cutoff].copy(); test=valid[valid.posted_month>=cutoff].copy()
  cats=[c for c in features if c in valid]
  train[cats]=train[cats].astype(str); test[cats]=test[cats].astype(str)
@@ -61,35 +62,18 @@ for role in ROLES:
  subset=sal[sal.role_id==role['id']]
  # The median is evidence from current sample. Future values are bounded scenarios, not model certainty.
  n=len(subset); median=float(subset.salary_mid_inr_month.median()) if n else None
- monthly=subset.dropna(subset=['posted_month']).groupby(subset.posted_month.dt.to_period('M'))['salary_mid_inr_month'].median().sort_index()
- trend=None
- if len(monthly)>=8 and monthly.iloc[:4].median()>0 and monthly.iloc[-4:].median()>0:
-  trend=float((monthly.iloc[-4:].median()/monthly.iloc[:4].median())**(12/max(1,(monthly.index[-1]-monthly.index[0]).n)) - 1)
- # use conservative bounded future annual nominal growth assumptions and clearly label scenario
- growth= max(-.02,min(.08,trend if trend is not None else .04))
- future=median*((1+growth)**4) if median else None
- demand_count=0
- for _,row in jobs.iterrows():
-  title=str(row.get('role','')).casefold()
-  if any(k in title for k in role['keywords']): demand_count+=1
- confidence='Low' if n<40 else 'Medium' if n<150 else 'Medium'
- item={k:role[k] for k in ('id','title','family','skills','modules','projects','outlook','outlook_basis')}
+ demand_count=int(jobs.role.fillna('').str.casefold().apply(lambda title:any(k in title for k in role['keywords'])).sum())
+ item={k:role[k] for k in ('id','title','family','skills','modules','projects')}
+ item.update(outlook='insufficient_history',outlook_basis='Mixed posting samples lack a comparable monthly denominator.')
  company_offers=[]
  if n:
   company_subset=subset[subset.company.fillna('').astype(str).str.strip().ne('')]
   grouped=company_subset.groupby(['company','job_title','city'],dropna=False)['salary_mid_inr_month'].agg(sample_size='count',median='median',p25=lambda x:x.quantile(.25),p75=lambda x:x.quantile(.75)).reset_index().sort_values(['sample_size','median'],ascending=[False,False])
   company_offers=[{'company':str(x.company),'job_title':str(x.job_title),'city':str(x.city) if pd.notna(x.city) else '', 'sample_size':int(x.sample_size),'median_inr_month':round(float(x.median)),'p25_inr_month':round(float(x.p25)),'p75_inr_month':round(float(x.p75))} for x in grouped.head(12).itertuples(index=False)]
  roadmap=[{'period':'Weeks 1–2','focus':role['modules'][:2],'deliverable':role['projects'][0]}, {'period':'Weeks 3–5','focus':role['modules'][2:4],'deliverable':role['projects'][1] if len(role['projects'])>1 else role['projects'][0]}, {'period':'Weeks 6–8','focus':role['modules'][4:7],'deliverable':'Publish a documented, tested project and explain your design choices.'}, {'period':'Weeks 9–12','focus':role['modules'][7:],'deliverable':role['projects'][-1]}]
- item.update({'salary_sample_n':n,'observed_median_inr_month':round(median) if median else None,'observed_p25_inr_month':round(float(subset.salary_mid_inr_month.quantile(.25))) if n else None,'observed_p75_inr_month':round(float(subset.salary_mid_inr_month.quantile(.75))) if n else None,'projected_2030_base_inr_month':round(future) if future else None,'projection_low_inr_month':round(median*(.98**4)) if median else None,'projection_high_inr_month':round(median*(1.08**4)) if median else None,'projection_assumption':'Nominal scenario from observed role median with annual growth bounded at -2% to +8%; not a causal or guaranteed forecast.','demand_postings_in_combined_sample':demand_count,'salary_confidence':confidence,'company_offers':company_offers,'roadmap':roadmap,'source':'Fliar salary sample Jan 2024–Jun 2026; India posting records; WEF Future of Jobs 2025 India outlook'})
+ item.update({'salary_sample_n':n,'observed_median_inr_month':round(median) if median else None,'observed_p25_inr_month':round(float(subset.salary_mid_inr_month.quantile(.25))) if n else None,'observed_p75_inr_month':round(float(subset.salary_mid_inr_month.quantile(.75))) if n else None,'demand_postings_in_combined_sample':demand_count,'company_offers':company_offers,'roadmap':roadmap,'source':'Fliar posted salary sample and mixed-period job records. Study steps are suggestions.'})
  roles_out.append(item)
 
-forecast={'scope':'India-wide directional role outlook','as_of':'2026-12-18','horizon':'2030','demand_method':'Evidence-ranked role outlook using India posting baseline, supplied October 2026 skill-demand snapshot and WEF India 2025–2030 employer outlook. This does not estimate national vacancy totals.','salary_method':'Random forest advertised-salary regression with time-ordered holdout for model evaluation; future pay shown as bounded nominal scenario around current median, not a direct 2030 model prediction.','salary_model':model_summary,'roles':roles_out,'limitations':['Sources are mixed by period, platform and collection method.','The Fliar pay file is a fixed company subset and advertised compensation, not realized wages.','WEF is employer expectations through 2030 and includes global evidence; India role-specific vacancies are not supplied.','No PLFS worker supply or formal training completions are present, so this is not a demand–supply gap forecast.']}
+forecast={'status':'insufficient_history','roles':roles_out,'salary_validation':model_summary}
 (DATA/'future_outlook.json').write_text(json.dumps(forecast,indent=2,ensure_ascii=False),encoding='utf-8')
-
-# RAG corpus: short, source-tagged career documents, retrieved locally at runtime via TF-IDF.
-docs=[]
-for role in roles_out:
- txt=f"{role['title']} India career guide. Demand outlook: {role['outlook']}. {role['outlook_basis']} Skills: {', '.join(role['skills'])}. Syllabus: {'; '.join(role['modules'])}. Projects: {'; '.join(role['projects'])}. Observed advertised salary median {role['observed_median_inr_month']} INR monthly from sample n={role['salary_sample_n']}; scenario 2030 range {role['projection_low_inr_month']} to {role['projection_high_inr_month']} INR/month."
- docs.append({'doc_id':role['id'],'title':role['title'],'text':txt,'source':'India role catalog + provided job and salary datasets + WEF Future of Jobs 2025','source_url':'https://www.weforum.org/publications/the-future-of-jobs-report-2025/5-region-economy-and-industry-insights'})
-(DATA/'career_knowledge.json').write_text(json.dumps(docs,indent=2,ensure_ascii=False),encoding='utf-8')
 print(json.dumps({'salary_model':model_summary,'roles':len(roles_out),'salary_rows':len(sal)},indent=2))

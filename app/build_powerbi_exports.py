@@ -12,7 +12,7 @@ def write(name,rows):
  with (DATA/name).open('w',encoding='utf-8-sig',newline='') as f:
   w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
 
-write('future_outlook.csv',[{'role_id':r['id'],'role':r['title'],'role_family':r['family'],'outlook_tier':r['outlook'],'sample_postings':r['demand_postings_in_combined_sample'],'salary_sample_n':r['salary_sample_n'],'observed_median_inr_month':r['observed_median_inr_month'],'observed_p25_inr_month':r['observed_p25_inr_month'],'observed_p75_inr_month':r['observed_p75_inr_month'],'projected_2030_base_inr_month':r['projected_2030_base_inr_month'],'projection_low_inr_month':r['projection_low_inr_month'],'projection_high_inr_month':r['projection_high_inr_month'],'projection_assumption':r['projection_assumption']} for r in outlook['roles']])
+write('future_outlook.csv',[{'role_id':r['id'],'role':r['title'],'role_family':r['family'],'outlook_tier':r['outlook'],'sample_postings':r['demand_postings_in_combined_sample'],'salary_sample_n':r['salary_sample_n'],'observed_median_inr_month':r['observed_median_inr_month'],'observed_p25_inr_month':r['observed_p25_inr_month'],'observed_p75_inr_month':r['observed_p75_inr_month']} for r in outlook['roles']])
 write('powerbi_company_salary_offers.csv',[{'role_id':r['id'],'role':r['title'],'company':c['company'],'job_title':c['job_title'],'city':c['city'],'sample_size':c['sample_size'],'median_inr_month':c['median_inr_month'],'p25_inr_month':c['p25_inr_month'],'p75_inr_month':c['p75_inr_month'],'source':'Fliar BI fixed company sample; advertised annual INR converted to monthly'} for r in outlook['roles'] for c in r.get('company_offers',[])])
 
 # Count skills once per posting, keeping identifier and source population explicit.
