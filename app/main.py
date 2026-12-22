@@ -319,11 +319,11 @@ def skill_recommendations(role: str = Query(min_length=1), location: str | None 
     found={}; usable_ids=set()
     for idx,row in df.iterrows():
         pid=str(row.get("posting_id") or idx)
-        tags=str(row.get("tags_and_skills") or "").strip()
+        tags=str(row.get("tags_and_skills")).strip() if pd.notna(row.get("tags_and_skills")) else ""
         if tags: usable_ids.add(pid)
         for raw in re.split(r"[|,;]",tags):
             skill=canonical_skill(raw)
-            if skill:found.setdefault(skill,set()).add(pid)
+            if skill and skill.casefold()!=role.casefold():found.setdefault(skill,set()).add(pid)
     known={canonical_skill(x).casefold() for x in current_skills.split("|") if x.strip()}
     status_pairs={canonical_skill(pair.split(":",1)[0]).casefold():pair.split(":",1)[1] for pair in statuses.split("|") if ":" in pair}
     candidates=[]
@@ -516,11 +516,12 @@ def posted_salary_sample():
 def career_data():
     path=DATA/'future_outlook.json'
     if not path.exists(): return {}
-    return json.loads(path.read_text(encoding='utf-8'))
+    data=json.loads(path.read_text(encoding='utf-8'))
+    return data if data.get('status')=='insufficient_history' else {}
 
 @app.get('/api/future-outlook')
 def future_outlook():
-    return career_data() or {'status':'awaiting_data','message':'Run app/build_forecasts.py'}
+    return {'status':'insufficient_history','salary_validation':career_data().get('salary_validation'),'message':'No validated numeric forecast. Mixed source periods and undated postings prevent a comparable monthly backtest.'}
 
 @app.get('/api/roles')
 def roles():
@@ -532,68 +533,32 @@ def role_detail(role_id: str):
     if not found: raise HTTPException(status_code=404,detail='Role not found')
     return found
 
-@lru_cache(maxsize=1)
-def retriever():
-    docs_path=DATA/'career_knowledge.json'
-    if not docs_path.exists(): return None
-    from collections import Counter
-    docs=json.loads(docs_path.read_text(encoding='utf-8'))
-    tokens=[Counter(re.findall(r"[a-z0-9+#.]+",d['text'].casefold())) for d in docs]
-    return docs,tokens
-
 @app.get('/api/career-guide')
-def career_guide(query: str = Query(min_length=3,max_length=500)):
-    index=retriever()
-    if not index: return {'status':'awaiting_data','answer':'Career knowledge base is not built yet.','sources':[]}
-    from collections import Counter
-    docs,token_docs=index
-    q=Counter(re.findall(r"[a-z0-9+#.]+",query.casefold()))
-    # Local extractive TF-IDF-style retrieval: inverse document frequency weights
-    # query terms and cosine normalization ranks only supplied knowledge chunks.
-    n=max(1,len(token_docs)); df={term:sum(term in doc for doc in token_docs) for term in q}
-    qweights={term:count*(1+__import__('math').log((n+1)/(df.get(term,0)+1))) for term,count in q.items()}
-    qnorm=__import__('math').sqrt(sum(x*x for x in qweights.values())) or 1
-    scores=[]
-    for doc in token_docs:
-        weights={term:count*(1+__import__('math').log((n+1)/(sum(term in d for d in token_docs)+1))) for term,count in doc.items()}
-        norm=__import__('math').sqrt(sum(x*x for x in weights.values())) or 1
-        scores.append(sum(qweights.get(term,0)*weight for term,weight in weights.items())/(qnorm*norm))
-    top=sorted(range(len(scores)),key=lambda i:scores[i],reverse=True)[:3]
-    sources=[]
-    for i in top:
-        if scores[i] <= 0: continue
-        d=docs[int(i)]; role=next((r for r in career_data().get('roles',[]) if r['id']==d['doc_id']),{})
-        sources.append({'role_id':d['doc_id'],'title':d['title'],'relevance':round(float(scores[i]),3),'skills':role.get('skills',[]),'syllabus':role.get('modules',[]),'source':d['source'],'source_url':d['source_url']})
-    if not sources: return {'status':'no_match','answer':'No close role guide was found. Try a job title or skill present in the supplied job data.','sources':[],'job_evidence':[],'method':'Local extractive retrieval; no matching evidence.'}
-    titles=', '.join(s['title'] for s in sources)
-    answer=f"The closest India role guides for “{query}” are {titles}. Review their skills and syllabus below. Salary figures are sample-based scenarios, not promises."
-    # Supplement the role guide retrieval with original JD text when the supplied
-    # archive provides it. Skill-demand counts remain database-derived elsewhere.
-    job_evidence=[]
-    jobs=load('demand')
-    jd_col=next((c for c in ('job_description','description','jd_text') if c in jobs),None)
-    if jd_col and not jobs.empty:
-        terms=list(dict.fromkeys(re.findall(r"[a-z0-9+#.]{3,}",query.casefold())))[:8]
-        pattern='|'.join(re.escape(t) for t in terms)
-        descriptions=jobs[jd_col].fillna('').astype(str)
-        candidates=jobs[descriptions.str.contains(pattern,case=False,regex=True,na=False)].copy() if pattern else jobs.iloc[0:0]
-        if not candidates.empty:
-            candidates['_match']=descriptions.loc[candidates.index].str.casefold().apply(lambda d:sum(t in d for t in terms))
-            for _,row in candidates.sort_values('_match',ascending=False).head(3).iterrows():
-                raw=str(row.get(jd_col) or '').strip()
-                if raw:
-                    job_evidence.append({'excerpt':raw[:700], 'filename':row.get('source_dataset') or 'data/job_postings.csv', 'record_id':row.get('posting_id'), 'source':row.get('source'), 'url':row.get('source_url')})
-    method='Local extractive retrieval over supplied role guides and matching job description text; no external service is called.'
-    if job_evidence: answer += ' Matching job description excerpts are included below with record citations.'
-    else: answer += ' No relevant job description excerpt was found in the supplied records; the role guide is the available reference.'
-    return json_safe({'status':'available','method':method,'answer':answer,'sources':sources,'job_evidence':job_evidence,'generation':'local','gemini_status':'local_only'})
+def career_guide(query: str = Query(min_length=3,max_length=500), role: str = Query('',max_length=150),
+                 compare: str = Query('',max_length=150), location: str = Query('',max_length=100),
+                 experience: str = Query('',max_length=90), known: str = Query('',max_length=500),
+                 hours: int = Query(5,ge=1,le=80)):
+    from app.guidance import guidance
+    return json_safe(guidance(query,role,compare,location,experience,known,hours))
+
+
+@app.get('/api/regional')
+def regional(state: str = '', year: str = '2024-25'):
+    path=DATA/'official.json'
+    meta=json.loads(path.read_text()) if path.exists() else {}
+    file=DATA/'pmkvy.csv'
+    training=pd.read_csv(file) if file.exists() else pd.DataFrame()
+    states=sorted(training.state.unique()) if not training.empty else []
+    chosen=state or ('Telangana' if 'Telangana' in states else next(iter(states),''))
+    rows=training[(training.state==chosen)&(training.year==year)] if states else training
+    return dict(states=states,state=chosen,year=year,items=records(rows),sources=meta)
 
 
 @app.get("/api/career-evidence")
 def career_evidence(query: str = Query(min_length=3, max_length=500)):
     from app.evidence_retrieval import retrieve_evidence
     try:
-        return json_safe(retrieve_evidence(query))
+        return json_safe(retrieve_evidence(query,data=DATA))
     except Exception:
         raise HTTPException(status_code=503, detail="Evidence database unavailable")
 

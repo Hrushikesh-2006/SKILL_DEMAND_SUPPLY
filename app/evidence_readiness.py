@@ -17,6 +17,9 @@ DATASETS = {
     "nco_nsqf_crosswalk": "nco_nsqf_crosswalk.csv",
     "district_crosswalk": "district_crosswalk.csv",
     "monthly_demand_series": "monthly_role_demand.csv",
+    "regional_training": "pmkvy.csv",
+    "career_index": "career_manifest.json",
+    "official_sources": "official.json",
     "verified_knowledge": "verified_knowledge_manifest.json",
 }
 
@@ -40,6 +43,14 @@ CAPABILITIES = {
     "demand_forecasting": {
         "requires": ["monthly_demand_series"],
         "description": "Requires validated, comparable dated observations and out-of-time evaluation before prediction.",
+    },
+    "career_search": {
+        "requires": ["career_index"],
+        "description": "Local indexed records and curriculum excerpts. Check source-specific provenance.",
+    },
+    "regional_indicators": {
+        "requires": ["regional_training", "official_sources"],
+        "description": "PMKVY and PLFS context with distinct populations and units.",
     },
     "grounded_rag": {
         "requires": ["verified_knowledge"],

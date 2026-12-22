@@ -6,7 +6,7 @@ export default function Geography({get,open}){
  const [states,setStates]=useState([]),[mode,change]=useState("city")
  useEffect(()=>{get("/geography?level=state").then(x=>setStates(x.items)).catch(e=>fail(e.message))},[])
  const [rows,setRows]=useState(null),[selected,select]=useState(''),[error,fail]=useState('')
- useEffect(()=>{get('/geography?level=city').then(({items})=>{setRows(items);select(items[0]?.city)}).catch(e=>fail(e.message))},[])
+ useEffect(()=>{get('/geography?level=city').then(({items})=>{const mapped=items.filter(x=>Object.hasOwn(centres,x.city));setRows(mapped);select(mapped[0]?.city)}).catch(e=>fail(e.message))},[])
  if(!rows?.length)return <p>{error||(rows?'No city-level evidence available.':'Loading cities…')}</p>
  const current=rows.find(x=>x.city===selected)
  const points=rows.filter(x=>Object.hasOwn(centres,x.city))
@@ -23,5 +23,5 @@ export default function Geography({get,open}){
  </svg><div><label>City<select value={selected} onChange={e=>select(e.target.value)}>{rows.map(r=><option key={r.city}>{r.city}</option>)}</select></label>
  <h2>{current.postings.toLocaleString('en-IN')}</h2><p>Postings coded to {selected}</p>
  <button onClick={()=>open(selected)}>Explore roles including multi-city listings →</button>
- <p>Circle size reflects records at {points.length} mapped city centres. All {rows.length} city labels are selectable. Missing city tags are excluded.</p></div></div>}</section>
+ <p>Circle size reflects records at {points.length} mapped city centres. Other city labels and missing tags are excluded.</p></div></div>}</section>
 }

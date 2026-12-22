@@ -1,0 +1,90 @@
+"""Evidence-based career guidance with explicit filters and deterministic calculations."""
+import json
+import re
+from app.index_careers import BLOCK
+from app.evidence_retrieval import retrieve_evidence, terms
+
+
+def guidance(query, role, compare, location, experience, known, hours):
+    from app import main
+    result=dict(status='no_match',answer='No matching evidence. Which role or skill would you like to explore?',
+                sources=[],profiles=[],method='Local indexed evidence and posting analytics',job_evidence=[])
+    if BLOCK.search(query):
+        return result
+    def search(text):
+        sources=retrieve_evidence(text,data=main.DATA)['sources']
+        for s in sources:
+            s.update(role_id=str(s['id']),skills=[],source_url=s['url'])
+            if s not in result['sources']:
+                result['sources'].append(s)
+        return sources
+
+    official=main.DATA/'official.json'
+    meta=json.loads(official.read_text()) if official.exists() else {}
+    parts=[]
+    q=query.casefold()
+    if re.search(r'\bnco\b|occupation code',q):
+        hits=search(query)
+        if hits:
+            result.update(status='available',answer='NCO 2015 classification excerpt · '+hits[0]['locator']+'\n'+hits[0]['body'])
+        return result
+    if not role:
+        options=main.explorer_options()
+        location=location or next((x for x in sorted(options['locations'],key=len,reverse=True)
+                                   if len(x)>2 and re.search(r'\b'+re.escape(x.casefold())+r'\b',q)),None)
+        titles=sorted((x for x in options['roles'] if len(x)>3 and re.search(r'\b'+re.escape(x.casefold())+r'\b',q)),
+                      key=lambda x:(q.find(x.casefold()),-len(x)))
+        if titles:
+            role=titles[0]
+            compare=compare or next((x for x in titles[1:] if x.casefold() not in role.casefold() and ('compare' in q or ' vs ' in q)),None)
+    for target in dict.fromkeys([role,compare]):
+        if not target:continue
+        stats=main.skill_recommendations(target,location,experience,known.replace(',','|'),'')
+        if not stats['observed_postings']:
+            parts.append(f'{target}: no postings for these filters. Try a wider location or experience band.')
+            continue
+        stats["current_skills"]=known.replace(",","|")
+        pay=main.explorer_salary(target,location,experience)
+        skills=stats['recommendations']
+        plan=main.skill_roadmap(skills[0]['skill']) if skills else None
+        profile=dict(hours=hours,role=target,stats=stats,pay=pay,plan=plan)
+        result['profiles'].append(profile)
+        search(target)
+        parts.append(f"{target} · {stats['observed_postings']:,} matching posting IDs. "
+                     +('Priority skills after excluding yours: '+', '.join(f"{s['skill']} ({s['postings']:,})" for s in skills)
+                       if skills else 'No additional tagged skills identified.'))
+        n=pay['sample_size']
+        if n:
+            parts.append(f"Monthly INR · middle 50% ₹{pay['p25']:,.0f}–₹{pay['p75']:,.0f}, median ₹{pay['median']:,.0f} from {n} disclosures."
+                         +(' Small sample.' if n<30 else ''))
+        else:
+            parts.append('No comparable disclosed monthly INR pay for these filters.')
+        if plan:
+            parts.append(f"Suggested first step for {plan['skill']}: {plan['what_first']} "
+                         f"At {hours} hours per week, spend half on practice and the rest on study and review. "
+                         f"Interview practice: explain how you would use {plan['skill']} as a {target}, what could fail and how you would check the result.")
+    if len(result['profiles'])==2:
+        parts.append('Suggested choice exercise: try a project from each plan, then compare which tasks you enjoyed and can explain independently.')
+    if 'intern' in q:
+        text=role or ' '.join(terms(q))
+        hits=search('internship '+text) if text else []
+        if hits:
+            parts.append('Internship readiness suggestion: demonstrate one listed skill from '+hits[0]['title']+' in a small project. Stipends are separate from salaries.')
+    if 'future' in q or 'outlook' in q or 'forecast' in q:
+        search('outlook India')
+        parts.append(main.future_outlook()['message']+' WEF employer expectations are qualitative context only.')
+    for key in ('copa','sewing'):
+        if key in q and key in meta:
+            item=meta[key]
+            search(key+' entry qualification')
+            parts.append(f"{item['title']} · NSQF {item['level']} · {item['eligibility']} · {item['core_hours']} core hours. Reference NOS: "+(', '.join(item['nos']) or 'not extracted'))
+    if not parts:
+        hits=search(query)
+        if hits:
+            first=hits[0]
+            parts.append('Closest evidence · '+first['title']+' ['+first['locator']+']\n'+first['body'][:320])
+            parts.append('Which target role, location and weekly study time should I use for a plan?')
+    if parts:
+        result.update(status='available' if result['profiles'] or result['sources'] else 'insufficient_evidence',
+                      answer='\n\n'.join(parts))
+    return result

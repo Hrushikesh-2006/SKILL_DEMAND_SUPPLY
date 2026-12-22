@@ -32,3 +32,13 @@
 .navigator-wrap .table-wrap{overflow-x:auto}
 @media(max-width:700px){.navigator-wrap :is(.navigator-hero,.navigator-profile,.compare-grid,.skill-filters,.compare-controls){grid-template-columns:minmax(0,1fr)}.navigator-tabs{overflow-x:auto}}
 .theme-dark :is(.navigator-profile,.interview-card,.quiz-card,.recommendation-grid article,.roadmap-facts article,.roadmap-steps article){background:#162a42;color:#e5f3ff}
+.career{overflow-wrap:anywhere;line-height:1.6}
+.context{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:14px;margin:18px 0}
+.career label{display:grid;gap:6px;min-width:0}
+.career :is(input,select){min-width:0;width:100%;padding:12px;border:1px solid #92acbd;border-radius:10px}
+.career button{cursor:pointer;background:#076e64;color:white;border:0;border-radius:10px;padding:14px 24px;font-weight:700}
+.career details,.districts div{padding:12px 2px;border-bottom:1px solid #819aac55}
+.career summary{cursor:pointer;font-weight:600}
+.districts{max-height:300px;overflow:auto;margin-bottom:16px}
+.districts meter{width:100%;display:block}
+.theme-dark a{color:#62e3d4}
