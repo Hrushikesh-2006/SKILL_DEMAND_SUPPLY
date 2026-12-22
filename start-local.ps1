@@ -7,8 +7,8 @@ if (-not (Test-Path '.venv\Scripts\python.exe')) {
 }
 $Python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
 & $Python -m pip install -r requirements.txt
-& $Python app\clean_all_sources.py
-& $Python app\build_source_manifest.py
+& $Python -m app.prepare
+if ($LASTEXITCODE -ne 0) { throw "Check supplied source files and the setup guide." }
 Push-Location frontend
 npm install
 Pop-Location

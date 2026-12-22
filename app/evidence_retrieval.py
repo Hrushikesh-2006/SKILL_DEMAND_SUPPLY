@@ -68,13 +68,18 @@ def retrieve_evidence(query,limit=5,data=DATA):
     return {'status':'ok' if sources else 'no_match','sources':sources}
 
 
+def pg_locator(kind,locator,rowid):
+    # External IDs can recur in one workbook. Keep the original ID and the local index row.
+    return f"{kind}:{locator} [chunk {rowid}]"
+
+
 def pg_rank(sources,q):
     import psycopg
     with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=4) as conn:
         ranks=dict(conn.execute("""SELECT locator,embedding <=> %s::vector FROM evidence_chunk
               WHERE embedding_model='career-ppmi-v1' AND locator=ANY(%s)""",
-              (str(q.tolist()),[r['kind']+':'+r['locator'] for r in sources])))
-    sources.sort(key=lambda r:ranks.get(r['kind']+':'+r['locator'],2))
+              (str(q.tolist()),[pg_locator(r['kind'],r['locator'],r['id']) for r in sources])))
+    sources.sort(key=lambda r:ranks.get(pg_locator(r['kind'],r['locator'],r['id']),2))
 
 
 def publish(data=DATA,limit=None):
@@ -84,17 +89,18 @@ def publish(data=DATA,limit=None):
     meta=json.loads((data/'career_manifest.json').read_text())
     with closing(sqlite3.connect(data/'career.sqlite3')) as db, psycopg.connect(os.environ['DATABASE_URL']) as conn:
         conn.execute("DELETE FROM evidence_chunk WHERE embedding_model='career-ppmi-v1'")
-        for name,info in meta.items():
+        for name,info in sorted(meta.items(),key=lambda pair:pair[1]['chunks']):
             sid=conn.execute("""INSERT INTO evidence_source(title,url,version,license,sha256) VALUES(%s,%s,%s,%s,%s)
                ON CONFLICT(url,version,sha256) DO UPDATE SET title=excluded.title RETURNING id""",
                (info.get('title',name),info.get('url','local:'+name),'career-v1',info['license'],info['sha256'])).fetchone()[0]
             from itertools import batched
-            cursor=db.execute('select title,locator,body from docs where kind=? limit ?',(name,limit or -1))
-            for batch in batched(cursor,250):
+            cursor=db.execute('select rowid,title,locator,body from docs where kind=? limit ?',(name,limit or -1))
+            for number,batch in enumerate(batched(cursor,250)):
+                if number%40==0: print(name, number*250, "chunks staged",flush=True)
                 items=[]
-                for title,locator,body in batch:
+                for rowid,title,locator,body in batch:
                     v=vector(db,title+' '+body)
-                    items.append(dict(locator=name+':'+locator,body=title+' '+body,
+                    items.append(dict(locator=pg_locator(name,locator,rowid),body=title+' '+body,
                                       embedding=json.dumps([round(float(x),5) for x in v])))
                 conn.execute("""INSERT INTO evidence_chunk(source_id,locator,body,embedding,embedding_model)
                     SELECT %s,d.locator,d.body,d.embedding::vector,'career-ppmi-v1'

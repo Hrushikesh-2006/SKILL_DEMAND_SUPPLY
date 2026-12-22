@@ -2,7 +2,11 @@
 
 Local Indian labour-market intelligence for students comparing roles and planners reviewing observed posting evidence. The student-facing Role Explorer opens first, initially filtered to Hyderabad when matching records exist. Data stay on the local machine.
 
-## Start on Windows
+## First run with the supplied archive
+
+Follow the [setup and evidence guide](docs/LOCAL_V2.md) for the full import, administrator provisioning, local assistant, regional data, tests and optional pgvector setup. Keep article.zip and extracted files private.
+
+## Start on Windows after import
 
 In PowerShell from this folder, run:
 

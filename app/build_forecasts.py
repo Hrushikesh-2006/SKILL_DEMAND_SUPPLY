@@ -45,7 +45,7 @@ sal['year_month']=sal.posted_month.dt.to_period('M').astype(str)
 
 # Time-based ML validation: train on earlier postings, test on later 2026 postings.
 features=['role_family','seniority','experience_band','city','industry_category']
-model_summary={'status':'unavailable','model':'RandomForestRegressor','target':'monthly INR advertised salary midpoint','validation':'chronological holdout (latest available six months)'}
+model_summary={'status':'unavailable','model':'RandomForestRegressor','target':'monthly INR advertised salary midpoint','validation':'chronological holdout (latest fifth of available months)'}
 valid=sal.dropna(subset=['salary_mid_inr_month','posted_month']).copy()
 if len(valid)>200 and valid.posted_month.nunique()>=12:
  months=sorted(valid.posted_month.unique())

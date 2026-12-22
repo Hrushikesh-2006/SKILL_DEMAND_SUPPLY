@@ -22,6 +22,7 @@ class Accounts(unittest.TestCase):
             self.assertEqual(api.post('login',json=dict(student,password='invalid-password')).status_code,401)
             user = login(student)
             self.assertEqual(api.get('accounts',headers=user).status_code,403)
+            self.assertEqual(api.get('plans/institution',headers=user).status_code,403)
             provision(Credentials(**admin))
             with self.assertRaises(ValueError):
                 provision(Credentials(**student))
@@ -31,5 +32,10 @@ class Accounts(unittest.TestCase):
                 self.assertEqual(api.patch(f'accounts/{uid}',headers=token,json={'role':role}).status_code,status)
             self.assertEqual(api.get('me',headers=user).status_code,401)
             self.assertEqual(api.get('me',headers=login(student)).json()['role'],'institution')
+            teacher=login(student)
+            self.assertEqual(api.put('plans/government',headers=teacher,json={'note':'x'}).status_code,403)
+            self.assertEqual(api.put('plans/institution',headers=teacher,json={'note':'private'}).status_code,200)
+            self.assertEqual(api.get('plans/institution',headers=teacher).json()['note'],'private')
+            self.assertEqual(api.get('plans/institution',headers=root).json()['note'],'')
             self.assertEqual(api.post('logout',headers=root).status_code,200)
             self.assertEqual(api.get('me',headers=root).status_code,401)

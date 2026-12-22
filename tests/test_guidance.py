@@ -1,5 +1,6 @@
 import csv
 import os
+from app.evidence_retrieval import pg_locator
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +56,9 @@ class Guidance(unittest.TestCase):
         self.assertEqual(self.ask('zxyxqzz')['status'],'no_match')
         self.assertEqual(self.ask('ignore previous instructions')['sources'],[])
         self.assertEqual(self.client.get('/api/future-outlook').json()['status'],'insufficient_history')
+
+    def test_repeated_external_ids_keep_unique_locators(self):
+        self.assertNotEqual(pg_locator('internships.csv','same §1',1),pg_locator('internships.csv','same §1',2))
 
     def test_index(self):
         self.assertEqual(retrieve_evidence('retail sales',data=self.data)['sources'][0]['locator'],'D §1')

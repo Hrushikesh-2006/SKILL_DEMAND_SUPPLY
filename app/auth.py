@@ -22,6 +22,9 @@ def db():
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
         salt TEXT NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL, active INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS planning_notes(
+        account_id INTEGER NOT NULL REFERENCES accounts(id), portal TEXT NOT NULL,
+        note TEXT NOT NULL, PRIMARY KEY(account_id,portal));
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, account_id INTEGER NOT NULL, expires INTEGER NOT NULL);
         """)
         yield conn
@@ -109,6 +112,33 @@ def logout(authorization: str = Header(default=""), user=Depends(current_user)):
     with db() as c:
         c.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(authorization[7:].encode()).hexdigest(),))
     return {"status":"logged_out"}
+
+
+class PlanningNote(BaseModel):
+    note: str = Field(max_length=2000)
+
+
+def planner(portal: str, user=Depends(current_user)):
+    if portal not in {"government","institution"} or user["role"] not in {portal,"admin"}:
+        raise HTTPException(403, "This planning workspace requires a matching role")
+    return user
+
+
+@router.get("/plans/{portal}")
+def get_plan(portal: str, user=Depends(planner)):
+    with db() as c:
+        row=c.execute("SELECT note FROM planning_notes WHERE account_id=? AND portal=?",
+                      (user["id"],portal)).fetchone()
+        return {"note":row["note"] if row else ""}
+
+
+@router.put("/plans/{portal}")
+def save_plan(portal: str, body: PlanningNote, user=Depends(planner)):
+    with db() as c:
+        c.execute("""INSERT INTO planning_notes(account_id,portal,note) VALUES(?,?,?)
+                     ON CONFLICT(account_id,portal) DO UPDATE SET note=excluded.note""",
+                  (user["id"],portal,body.note))
+    return {"status":"saved"}
 
 
 def provision(credentials: Credentials):

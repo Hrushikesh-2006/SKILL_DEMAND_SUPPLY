@@ -551,7 +551,9 @@ def regional(state: str = '', year: str = '2024-25'):
     states=sorted(training.state.unique()) if not training.empty else []
     chosen=state or ('Telangana' if 'Telangana' in states else next(iter(states),''))
     rows=training[(training.state==chosen)&(training.year==year)] if states else training
-    return dict(states=states,state=chosen,year=year,items=records(rows),sources=meta)
+    trades=DATA/'trades.json'
+    return dict(states=states,state=chosen,year=year,items=records(rows),sources=meta,
+                catalogue=json.loads(trades.read_text()) if trades.exists() else None)
 
 
 @app.get("/api/career-evidence")

@@ -28,7 +28,20 @@ def guidance(query, role, compare, location, experience, known, hours):
         if hits:
             result.update(status='available',answer='NCO 2015 classification excerpt · '+hits[0]['locator']+'\n'+hits[0]['body'])
         return result
-    if not role:
+    catalogue=main.DATA/'trades.json'
+    if catalogue.exists() and re.search(r'eligibility|nsqf|trade|cts|syllabus|curriculum',q):
+        choices=json.loads(catalogue.read_text())['items']
+        for item in sorted(choices,key=lambda x:-len(x['trade'])):
+            if len(item['trade'])<3 or item['trade'].casefold() not in q:
+                continue
+            label='DGT CTS · '+item['trade']
+            body=f"{label} · NSQF {item['level'] or 'unlisted'} · {item['duration']} · {item['eligibility']}"
+            parts.append(body)
+            result['sources'].append(dict(title=label,body=body,kind='DGT CTS',locator='Row '+item['number'],
+                id='cts'+item['number'],role_id='cts'+item['number'],skills=[],source='DGT CTS register',
+                url=item['url'],source_url=item['url']))
+            break
+    if not role and not parts:
         options=main.explorer_options()
         location=location or next((x for x in sorted(options['locations'],key=len,reverse=True)
                                    if len(x)>2 and re.search(r'\b'+re.escape(x.casefold())+r'\b',q)),None)

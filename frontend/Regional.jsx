@@ -19,6 +19,46 @@ export default function Regional({get}){
  {plfs&&<><h2>Worker population ratio · {plfs.wpr_percent[region]}%</h2>
  <label>PLFS area<select value={region} onChange={e=>select(e.target.value)}>{Object.keys(plfs.wpr_percent).map(x=><option key={x}>{x}</option>)}</select></label>
  <p>Employed share of people aged 15+, rural and urban combined. This percentage cannot measure a role-level skill shortage.</p><a href={plfs.url+'#page='+plfs.page}>{plfs.title}</a></>}
+ {data.catalogue&&<Trades catalogue={data.catalogue}/>}
  <h2>Training routes</h2>{[copa,sewing].filter(Boolean).map(r=><article key={r.url}><a href={r.url}>{r.title}</a><p>NSQF {r.level} · {r.eligibility} · {r.core_hours} core hours</p></article>)}
  </section>
+}
+
+function Trades({catalogue}){
+ const [filter,change]=useState(''),[number,choose]=useState('')
+ const matches=catalogue.items.filter(r=>(r.trade+' '+r.sector).toLowerCase().includes(filter.toLowerCase()))
+ const current=matches.find(x=>x.number===number)||matches[0]
+ return <><h2>Explore {catalogue.items.length} CTS trade entries</h2>
+ <div className="context"><label>Trade or sector<input value={filter} onChange={e=>change(e.target.value)} placeholder="Try electrician"/></label>
+ <label>Training route<select value={current?.number||''} onChange={e=>choose(e.target.value)}>
+ {matches.map(r=><option key={r.number} value={r.number}>{r.trade} · {r.number}</option>)}</select></label></div>
+ {current?<article><b>{current.sector} · NSQF {current.level||'unlisted'} · {current.duration}</b><p>{current.eligibility}</p>
+ <a href={current.url}>DGT syllabus or register ↗</a></article>:<p>No matching trade. Try a broader sector.</p>}</>
+}
+
+export function PlanningNote({api,portal}){
+ const [note,set]=useState(null),[status,report]=useState('')
+ const path=api+'/auth/plans/'+portal
+ const token=sessionStorage.getItem('session')
+ const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'}
+ useEffect(()=>{
+   let active=true
+   if(token)fetch(path,{headers}).then(async res=>{
+      if(res.ok){const data=await res.json();if(active)set(data.note)}
+   }).catch(()=>report('Workspace unavailable.'))
+   return()=>{active=false}
+ },[path,token])
+ async function save(e){
+   e.preventDefault()
+   report('Saving…')
+   try{
+     const res=await fetch(path,{method:'PUT',headers,body:JSON.stringify({note})})
+     report(res.ok?'Saved to your account.':'Unable to save. Check your account access.')
+   }catch{report('Unable to reach the workspace.')}
+ }
+ return <section className="panel career"><h2>Private planning notes</h2>
+ {note===null?<p>Public indicators are available above. Sign in with {portal} access to keep your own planning notes.</p>:
+ <form onSubmit={save}><label>{portal==='government'?'District priorities and evidence still needed':'Course decisions and employer feedback'}
+ <textarea value={note} maxLength={2000} rows={5} onChange={e=>{set(e.target.value);report('')}}/></label><button>Save notes</button></form>}
+ <p role="status">{status}</p></section>
 }
