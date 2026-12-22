@@ -33,7 +33,8 @@ def digest(password, salt):
     return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
 class Credentials(BaseModel):
-    email: str = Field(min_length=5, max_length=254)
+    model_config = {"extra":"forbid"}
+    email: str = Field(pattern=r"^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$", min_length=5, max_length=254)
     password: str = Field(min_length=12, max_length=128)
 
 class RoleUpdate(BaseModel):
@@ -95,6 +96,9 @@ def update_role(account_id:int, body:RoleUpdate, user=Depends(admin_user)):
     if body.role not in ROLES or account_id==user["id"]:
         raise HTTPException(400,"Invalid role change")
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if not c.execute("SELECT 1 FROM accounts WHERE id=? AND role='admin' AND active=1", (user["id"],)).fetchone():
+            raise HTTPException(403, "Administrator required")
         if not c.execute("UPDATE accounts SET role=? WHERE id=?",(body.role,account_id)).rowcount:
             raise HTTPException(404,"Account not found")
         c.execute("DELETE FROM sessions WHERE account_id=?",(account_id,))
@@ -105,3 +109,22 @@ def logout(authorization: str = Header(default=""), user=Depends(current_user)):
     with db() as c:
         c.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(authorization[7:].encode()).hexdigest(),))
     return {"status":"logged_out"}
+
+
+def provision(credentials: Credentials):
+    """Create a fresh account only, never elevate a pre-registered address."""
+    salt = secrets.token_hex(16)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT 1 FROM accounts WHERE role='admin'").fetchone():
+            raise ValueError("An administrator already exists")
+        c.execute("INSERT INTO accounts(email,salt,password,role) VALUES(?,?,?,'admin')",
+                  (credentials.email.strip().lower(),salt,digest(credentials.password,salt)))
+
+
+if __name__ == "__main__":
+    from getpass import getpass
+    try:
+        provision(Credentials(email=input("New administrator email: "), password=getpass("Password (12+ characters): ")))
+    except (ValueError, sqlite3.IntegrityError):
+        raise SystemExit("Use a valid, unused address and password before any admin exists.")
