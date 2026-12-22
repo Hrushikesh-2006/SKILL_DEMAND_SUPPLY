@@ -571,3 +571,12 @@ def career_guide(query: str = Query(min_length=3,max_length=500)):
     if job_evidence: answer += ' Matching job description excerpts are included below with record citations.'
     else: answer += ' No relevant job description excerpt was found in the supplied records; the role guide is the available reference.'
     return json_safe({'status':'available','method':method,'answer':answer,'sources':sources,'job_evidence':job_evidence,'generation':'local','gemini_status':'local_only'})
+
+
+@app.get("/api/career-evidence")
+def career_evidence(query: str = Query(min_length=3, max_length=500)):
+    from app.evidence_retrieval import retrieve_evidence
+    try:
+        return json_safe(retrieve_evidence(query))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Evidence database unavailable")
