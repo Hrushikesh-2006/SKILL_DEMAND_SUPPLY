@@ -42,3 +42,4 @@
 .districts{max-height:300px;overflow:auto;margin-bottom:16px}
 .districts meter{width:100%;display:block}
 .theme-dark a{color:#62e3d4}
+.training-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));font-variant-numeric:tabular-nums}.training-grid>*{padding:8px 2px;border-bottom:1px solid #819aac55}

@@ -74,3 +74,26 @@ class Guidance(unittest.TestCase):
             self.assertEqual(self.client.get(url,params=params).json()[key],expected)
             self.assertEqual(self.client.get(url,params=dict(params,exact=False)).json()[key],expected+1)
             self.assertEqual(self.client.get(url,params=dict(params,query='SQL')).json()[key],2)
+
+    def test_personal_schedule_and_clarification(self):
+        self.assertEqual(self.ask('Which career should I choose?')['status'],'clarify')
+        result=self.ask('Plan for 6 hours per week',role='Data Analyst',known='Excel',hours=3)
+        self.assertEqual(result['profiles'][0]['schedule'],dict(study=120,practice=180,review=60))
+
+    def test_register_requires_index_and_valid_hours(self):
+        import sqlite3
+        import json
+        from app.additional_sources import AI,index
+        data={'ai':AI,'courses':{}}
+        (self.data/'supplement.json').write_text(json.dumps(data))
+        query='Which modules make up the AI Application Developer course?'
+        self.assertNotIn('540 hours',self.ask(query)['answer'])
+        db=sqlite3.connect(self.data/'career.sqlite3')
+        self.addCleanup(db.close)
+        with db:
+            with self.assertRaises(ValueError):
+                index(db,dict(data,ai=dict(AI,hours=1)),{})
+            index(db,data,{})
+        answer=self.ask(query)
+        self.assertIn('540 hours',answer['answer'])
+        self.assertIn(AI['code'],[s['locator'] for s in answer['sources']])

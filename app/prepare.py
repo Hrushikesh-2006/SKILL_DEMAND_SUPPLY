@@ -38,9 +38,10 @@ if __name__=='__main__':
         extract(args.archive)
     stages=['clean_all_sources','build_source_manifest']
     if args.official:
-        stages+=['official','trades']
+        stages+=['official','trades','additional_sources']
     stages+=['index_careers']
     if args.analysis:
         stages+=['build_forecasts','build_powerbi_exports']
     for stage in stages:
-        subprocess.run([sys.executable,'-m','app.'+stage],cwd=ROOT,check=True)
+        options=['--download-only'] if stage=='additional_sources' else []
+        subprocess.run([sys.executable,'-m','app.'+stage,*options],cwd=ROOT,check=True)

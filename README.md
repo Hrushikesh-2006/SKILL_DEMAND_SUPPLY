@@ -6,16 +6,16 @@ Local Indian labour-market intelligence for students comparing roles and planner
 
 Follow the [setup and evidence guide](docs/LOCAL_V2.md) for the full import, administrator provisioning, local assistant, regional data, tests and optional pgvector setup. Keep article.zip and extracted files private.
 
-## Start on Windows after import
+## Start on Windows
 
 In PowerShell from this folder, run:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\start-local.ps1
+.\start-local.ps1 -Archive "C:\path\article.zip" -Official -Analysis
 ```
 
-The first run creates `.venv`, installs the pinned Python packages and frontend packages, rebuilds normalized CSVs from the supplied files, writes `data/source_manifest.json`, and starts both local services.
+For an existing import, omit all flags to reuse cached data. For a fresh import, install Python 3.12, Node 22, npm, curl and Poppler (pdftotext) first. The first run creates `.venv`, installs the pinned Python packages and frontend packages, rebuilds normalized CSVs from the supplied files, writes `data/source_manifest.json`, and starts both local services.
 
 - UI: <http://localhost:5173>
 - API: <http://localhost:8000/docs>

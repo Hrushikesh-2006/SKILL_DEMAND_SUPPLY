@@ -91,6 +91,9 @@ def build(data=DATA):
                 for page,text in enumerate(pages(path),1):
                     for i,body in enumerate(chunks(text),1):
                         db.execute('INSERT INTO docs VALUES(?,?,?,?,?,?)',(info['title'],body,key,f'PDF p. {page} §{i}',info['url'],info['title']))
+        if (data/'supplement.json').exists():
+            from app.additional_sources import index
+            index(db,json.loads((data/'supplement.json').read_text(encoding='utf-8')),metadata)
         distribution(db)
         for key,count in db.execute('SELECT kind,count(*) FROM docs GROUP BY kind'):
             metadata[key]['chunks']=count

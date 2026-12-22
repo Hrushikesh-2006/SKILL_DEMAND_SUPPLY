@@ -11,8 +11,8 @@ def guidance(query, role, compare, location, experience, known, hours):
                 sources=[],profiles=[],method='Local indexed evidence and posting analytics',job_evidence=[])
     if BLOCK.search(query):
         return result
-    def search(text):
-        sources=retrieve_evidence(text,data=main.DATA)['sources']
+    def search(text,kind=None):
+        sources=retrieve_evidence(text,data=main.DATA,source_kind=kind)['sources']
         for s in sources:
             s.update(role_id=str(s['id']),skills=[],source_url=s['url'])
             if s not in result['sources']:
@@ -27,6 +27,16 @@ def guidance(query, role, compare, location, experience, known, hours):
         hits=search(query)
         if hits:
             result.update(status='available',answer='NCO 2015 classification excerpt · '+hits[0]['locator']+'\n'+hits[0]['body'])
+        return result
+    if not role and re.search(r'which career|what career|choose a career|best career|which job should',q):
+        result.update(status='clarify',answer='Which tasks do you enjoy, what have you already studied, and how much time can you set aside each week? Enter two roles to compare their evidence.')
+        return result
+    requested=re.search(r'\b([1-9]\d?)\s*(?:hours?|hrs?)\s*(?:a|per|each|/)\s*week',q)
+    if requested and int(requested[1])<=80:
+        hours=int(requested[1])
+    from app.qualifications import answer_course
+    extra=main.DATA/'supplement.json'
+    if extra.exists() and answer_course(q,json.loads(extra.read_text(encoding='utf-8')),search,result):
         return result
     catalogue=main.DATA/'trades.json'
     if catalogue.exists() and re.search(r'eligibility|nsqf|trade|cts|syllabus|curriculum',q):
@@ -60,7 +70,9 @@ def guidance(query, role, compare, location, experience, known, hours):
         pay=main.explorer_salary(target,location,experience,exact=False)
         skills=stats['recommendations']
         plan=main.skill_roadmap(skills[0]['skill']) if skills else None
-        profile=dict(hours=hours,role=target,stats=stats,pay=pay,plan=plan)
+        minutes=hours*60
+        schedule={'study':minutes//3,'practice':minutes//2,'review':minutes//6}
+        profile=dict(hours=hours,schedule=schedule,role=target,stats=stats,pay=pay,plan=plan)
         result['profiles'].append(profile)
         search(target)
         parts.append(f"Titles containing {target} · {stats['observed_postings']:,} matching posting IDs. "
@@ -74,7 +86,7 @@ def guidance(query, role, compare, location, experience, known, hours):
             parts.append('No comparable disclosed monthly INR pay for these filters.')
         if plan:
             parts.append(f"Suggested first step for {plan['skill']}: {plan['what_first']} "
-                         f"At {hours} hours per week, spend half on practice and the rest on study and review. "
+                         f"For {hours} hours per week, study for {schedule['study']} minutes, practise for {schedule['practice']} and review for {schedule['review']}. "
                          f"Interview practice: explain how you would use {plan['skill']} as a {target}, what could fail and how you would check the result.")
     if len(result['profiles'])==2:
         parts.append('Suggested choice exercise: try a project from each plan, then compare which tasks you enjoyed and can explain independently.')

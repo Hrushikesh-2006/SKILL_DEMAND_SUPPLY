@@ -22,7 +22,7 @@ def vector(db,text):
     return vec/max(1e-8,float(np.linalg.norm(vec)))
 
 
-def retrieve_evidence(query,limit=5,data=DATA):
+def retrieve_evidence(query,limit=5,data=DATA,source_kind=None):
     words=terms(query)
     if re.search(r'outlook|future',query,re.I) and 'india' in query.lower():
         words=words+['india']
@@ -38,6 +38,7 @@ def retrieve_evidence(query,limit=5,data=DATA):
             kind=name
             break
     words=[w for w in words if w not in ('nco','nsqf','eligibility','qualification','code','occupation')] or words
+    kind=source_kind or kind
     expr=' AND '.join('"'+w+'"' for w in words)
     with closing(sqlite3.connect(path)) as db:
         db.row_factory=sqlite3.Row

@@ -9,6 +9,7 @@ export default function Regional({get}){
  const {plfs,pm,copa,sewing}=data.sources
  return <section className="panel career">
  <span className="eyebrow">PUBLIC DATA · REGIONAL CONTEXT</span>
+ {data.supplement&&<RecentIndicators data={data.supplement}/>}
  <h2>PMKVY training by district</h2>
  <div className="context"><label>Training state<select value={state||data.state} onChange={e=>choose(e.target.value)}>{data.states.map(x=><option key={x}>{x}</option>)}</select></label>
  <label>Financial year<select value={year} onChange={e=>period(e.target.value)}>{['2024-25','2023-24','2022-23','2021-22','2020-21'].map(x=><option key={x}>{x}</option>)}</select></label></div>
@@ -61,4 +62,27 @@ export function PlanningNote({api,portal}){
  <form onSubmit={save}><label>{portal==='government'?'District priorities and evidence still needed':'Course decisions and employer feedback'}
  <textarea value={note} maxLength={2000} rows={5} onChange={e=>{set(e.target.value);report('')}}/></label><button>Save notes</button></form>}
  <p role="status">{status}</p></section>
+}
+
+function RecentIndicators({data}){
+ const [period,setPeriod]=useState('annual'),[area,setArea]=useState('all India')
+ const [scope,setScope]=useState('State'),[choice,setChoice]=useState('Telangana')
+ const report=data[period],group=data.training[scope]
+ const selected=group.items[choice]?choice:Object.keys(group.items)[0]
+ return <section>
+ <h2>Employment share · {report.wpr_percent[area]}%</h2>
+ <div className="context">
+ <label>Survey period<select value={period} onChange={e=>{setArea('all India');setPeriod(e.target.value)}}>
+ {['annual','quarter'].map(k=><option value={k} key={k}>{data[k].label}</option>)}</select></label>
+ <label>Survey area<select value={area} onChange={e=>setArea(e.target.value)}>{Object.keys(report.wpr_percent).map(x=><option key={x}>{x}</option>)}</select></label></div>
+ <p>People aged 15 and above, rural and urban combined. Annual and current-week measures use different reference periods. Avoid direct trend comparisons.</p>
+ <a href={report.url+'#page='+report.page}>MoSPI PLFS · Table {report.table} · page {report.page}</a>
+ <h2>PMKVY training and certification</h2>
+ <div className="context"><label>Breakdown<select value={scope} onChange={e=>setScope(e.target.value)}><option>State</option><option>Sector</option></select></label>
+ <label>Reporting group<select value={selected} onChange={e=>setChoice(e.target.value)}>{Object.keys(group.items).map(k=><option key={k}>{k}</option>)}</select></label></div>
+ <div className="training-grid"><b>Year</b><b>Trained</b><b>Certified</b>
+ {Object.entries(group.items[selected]).map(([year,pair])=><React.Fragment key={year}><span>{year}{year==='2026-27'?'*':''}</span><span>{pair[0].toLocaleString('en-IN')}</span><span>{pair[1].toLocaleString('en-IN')}</span></React.Fragment>)}</div>
+ <p>* Through 30 June 2026. Certifications may relate to earlier training. These are separate totals and cannot establish placement or shortage.</p>
+ {scope==='State'&&<p>In 2024–25 the published trained total exceeds the listed state sum by 120. Missing state entries are left unknown.</p>}
+ <a href={data.training.url}>MSDE · 10 August 2026 · Annexure {scope==='State'?'I':'II'}</a></section>
 }

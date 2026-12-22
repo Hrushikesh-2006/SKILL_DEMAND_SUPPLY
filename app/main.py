@@ -569,7 +569,9 @@ def regional(state: str = '', year: str = '2024-25'):
     chosen=state or ('Telangana' if 'Telangana' in states else next(iter(states),''))
     rows=training[(training.state==chosen)&(training.year==year)] if states else training
     trades=DATA/'trades.json'
+    extra=DATA/'supplement.json'
     return dict(states=states,state=chosen,year=year,items=records(rows),sources=meta,
+                supplement=json.loads(extra.read_text(encoding="utf-8")) if extra.exists() else None,
                 catalogue=json.loads(trades.read_text()) if trades.exists() else None)
 
 
