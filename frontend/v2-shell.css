@@ -7,3 +7,14 @@
 .v2-layout .app-shell{min-width:0;width:100%;max-width:none;box-sizing:border-box;padding:24px}
 .v2-layout .brand{border-radius:16px;background:linear-gradient(110deg,#0b2547,#104d68);color:white;padding:24px}.v2-layout .brand h1,.v2-layout .brand p,.v2-layout .brand .eyebrow{color:white}
 @media(max-width:800px){.v2-layout{display:block}.v2-sidebar{position:static;height:auto;padding:12px;gap:12px}.v2-sidebar nav{display:flex;overflow-x:auto}.v2-sidebar button{white-space:nowrap}.v2-side-note{display:none}.v2-layout .app-shell{padding:12px}}
+
+.theme-dark{background:#0b1424;color:#e2e8f0;color-scheme:dark}
+.theme-dark .app-shell{background:#0b1424;color:#e2e8f0}
+.theme-dark :is(.panel,.hero-panel,.role-list,.role-panel,.filters,.cards article,.metric-strip article,.evidence-card,.learning-plan,.role-result,.guide-answer,.empty,.notice,.navigator-cta){background:#15243a;color:#e2e8f0;border-color:#34465e}
+.theme-dark :is(h1,h2,h3,h4,p,label,small,th,td,strong,b,.eyebrow,.footnote){color:inherit}
+.theme-dark :is(input,select,textarea){background:#101d30;color:#e2e8f0;border-color:#52647b}
+.theme-dark a{color:#7dd3fc}
+.theme-dark .role-result.active{background:#24466b}
+.theme-dark .recharts-text{fill:#cbd5e1}
+.theme-dark .recharts-default-tooltip{color:#172033}
+.v2-workspace{min-height:420px}.v2-workspace .ask{margin:24px 0}.v2-workspace .evidence-card{border-radius:12px;margin:12px 0;padding:16px}
