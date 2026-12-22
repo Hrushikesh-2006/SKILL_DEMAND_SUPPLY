@@ -580,3 +580,6 @@ def career_evidence(query: str = Query(min_length=3, max_length=500)):
         return json_safe(retrieve_evidence(query))
     except Exception:
         raise HTTPException(status_code=503, detail="Evidence database unavailable")
+
+from app.auth import router as auth_router
+app.include_router(auth_router)
