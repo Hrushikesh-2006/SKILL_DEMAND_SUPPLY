@@ -28,7 +28,7 @@ export default function CareerGuidance({get,options,api}){
  {answer&&<div aria-live="polite"><h3>Guidance</h3>
  <div style={{whiteSpace:'pre-wrap'}}>{answer.answer}</div>
  {answer.profiles.map(({role,stats,plan,pay,hours})=>{
- const query=new URLSearchParams({role,location:stats.location||'',experience:stats.experience||'',current_skills:stats.current_skills})
+ const query=new URLSearchParams({role,location:stats.location||'',experience:stats.experience||'',exact:false,current_skills:stats.current_skills})
  return <article className="evidence-card" key={role}><h3>{role} · {stats.location||'All locations'} · {stats.experience||'All levels'}</h3>
  <p>{stats.skill_tag_postings} matching postings have skill tags. These are observations across mixed periods. {pay.note}</p>
  <a href={api+'/skills/recommendations?'+query} target="_blank" rel="noreferrer">Posting evidence ↗</a> · <a href={api+'/explorer/salary?'+query} target="_blank" rel="noreferrer">Pay evidence ↗</a>

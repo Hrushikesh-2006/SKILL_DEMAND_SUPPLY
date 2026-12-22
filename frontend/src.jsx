@@ -19,9 +19,30 @@ function App(){
  const [page,setPage]=useState('overview'),[options,setOptions]=useState({roles:[],locations:[],experience:[],sources:[],sectors:[]}),[location,setLocation]=useState('Hyderabad'),[experience,setExperience]=useState(''),[sector,setSector]=useState(''),[source,setSource]=useState(''),[query,setQuery]=useState(''),[roles,setRoles]=useState([]),[selected,setSelected]=useState(''),[detail,setDetail]=useState(null),[salary,setSalary]=useState(null),[guideQuery,setGuideQuery]=useState(''),[guide,setGuide]=useState(null),[guideLoading,setGuideLoading]=useState(false),[internQuery,setInternQuery]=useState(''),[internLocation,setInternLocation]=useState(''),[internSkill,setInternSkill]=useState(''),[internships,setInternships]=useState(null),[overview,setOverview]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{Promise.all([get('/explorer/options'),get('/overview')]).then(([o,v])=>{setOptions(o);setOverview(v)}).catch(e=>setError(e.message))},[]);
  const locationOptions=useMemo(()=>options.locations.filter(x=>options.locations.some(y=>y===x)),[options.locations]);
- async function loadRoles(){setBusy(true);setError('');try{const d=await get(`/explorer/roles?${new URLSearchParams({location,experience,sector,source,query})}`);setRoles(d.items||[]);if(d.items?.length&&!d.items.some(x=>x.role===selected)){setSelected(d.items[0].role)}}catch(e){setError(e.message)}finally{setBusy(false)}}
- useEffect(()=>{loadRoles()},[location,experience,sector,source,query]);
- useEffect(()=>{if(!selected)return;Promise.all([get(`/explorer/role?${new URLSearchParams({role:selected,location,experience})}`),get(`/explorer/salary?${new URLSearchParams({role:selected,location,experience})}`)]).then(([d,s])=>{setDetail(d);setSalary(s)}).catch(e=>setError(e.message))},[selected,location,experience]);
+ useEffect(()=>{
+   let active=true
+   setBusy(true)
+   setError('')
+   const params=new URLSearchParams({location,experience,sector,source,query})
+   const timer=setTimeout(()=>get('/explorer/roles?'+params).then(d=>{
+     if(!active)return
+     const items=d.items||[]
+     setRoles(items)
+     setSelected(prev=>items.some(x=>x.role===prev)?prev:items[0]?.role||'')
+   }).catch(e=>active&&setError(e.message)).finally(()=>active&&setBusy(false)),180)
+   return()=>{active=false;clearTimeout(timer)}
+ },[location,experience,sector,source,query])
+ useEffect(()=>{
+   let active=true
+   setDetail(null)
+   setSalary(null)
+   if(!selected)return
+   const params=new URLSearchParams({role:selected,location,experience,sector,source,query})
+   Promise.all([get('/explorer/role?'+params),get('/explorer/salary?'+params)]).then(([d,s])=>{
+     if(active){setDetail(d);setSalary(s)}
+   }).catch(e=>active&&setError(e.message))
+   return()=>{active=false}
+ },[selected,location,experience,sector,source,query])
  async function searchInternships(e){e.preventDefault();try{setInternships(await get(`/internship-search?${new URLSearchParams({query:internQuery,location:internLocation,skill:internSkill})}`))}catch(e){setError(e.message)}}
  async function askGuide(e){e.preventDefault();if(!guideQuery.trim())return;setGuideLoading(true);try{setGuide(await get(`/career-guide?query=${encodeURIComponent(guideQuery)}`))}catch(e){setError(e.message)}finally{setGuideLoading(false)}}
  const nav=[['overview','Dashboard'],['account','My account'],['map','India map'],['explorer','Career & Demand Explorer'],['navigator','Student Skill Navigator'],['salary','Salary Insights'],['internships','Internships'],['planner','Training Planner'],['assistant','AI Career Guidance'],['forecast','Future Outlook'],['government','Government Intelligence'],['institution','Institution Planning'],['admin','Data Readiness'],['methods','Data & Evidence']];

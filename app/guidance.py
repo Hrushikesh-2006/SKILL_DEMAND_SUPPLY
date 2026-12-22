@@ -57,13 +57,13 @@ def guidance(query, role, compare, location, experience, known, hours):
             parts.append(f'{target}: no postings for these filters. Try a wider location or experience band.')
             continue
         stats["current_skills"]=known.replace(",","|")
-        pay=main.explorer_salary(target,location,experience)
+        pay=main.explorer_salary(target,location,experience,exact=False)
         skills=stats['recommendations']
         plan=main.skill_roadmap(skills[0]['skill']) if skills else None
         profile=dict(hours=hours,role=target,stats=stats,pay=pay,plan=plan)
         result['profiles'].append(profile)
         search(target)
-        parts.append(f"{target} · {stats['observed_postings']:,} matching posting IDs. "
+        parts.append(f"Titles containing {target} · {stats['observed_postings']:,} matching posting IDs. "
                      +('Priority skills after excluding yours: '+', '.join(f"{s['skill']} ({s['postings']:,})" for s in skills)
                        if skills else 'No additional tagged skills identified.'))
         n=pay['sample_size']

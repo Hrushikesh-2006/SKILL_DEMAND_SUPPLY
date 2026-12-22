@@ -116,10 +116,13 @@ def overview():
 
 def _filter_records(df: pd.DataFrame, role: str | None = None, location: str | None = None,
                    experience: str | None = None, source: str | None = None,
-                   sector: str | None = None, query: str | None = None) -> pd.DataFrame:
+                   sector: str | None = None, query: str | None = None, exact: bool = False) -> pd.DataFrame:
     """Apply case-insensitive filters only to fields present in the supplied records."""
     for field, value in (("role", role), ("experience_band", experience), ("source", source), ("sector", sector)):
         if value and field in df:
+            if field=="role" and exact:
+                df=df[df[field].eq(value)]
+                continue
             df = df[df[field].fillna("").astype(str).str.casefold().str.contains(value.casefold(), regex=False)]
     if location:
         cols = [c for c in ("city", "state", "location_raw") if c in df]
@@ -171,10 +174,12 @@ def explorer_roles(location: str | None = None, experience: str | None = None,
     return {"status":"available", "total":int(len(df)), "items":records(out)}
 
 @app.get("/api/explorer/role")
-def explorer_role(role: str = Query(min_length=1), location: str | None = None, experience: str | None = None):
+def explorer_role(role: str = Query(min_length=1), location: str | None = None, experience: str | None = None,
+                  source: str | None = None, sector: str | None = None, query: str | None = None,
+                  exact: bool = True):
     df=load("demand")
     if df.empty:return {"status":"awaiting_data", "items":[]}
-    df=_filter_records(df, role=role, location=location, experience=experience)
+    df=_filter_records(df, role=role, location=location, experience=experience,source=source,sector=sector,query=query,exact=exact)
     if df.empty:return {"status":"available", "items":[], "skills":[], "employers":[], "note":"No matching supplied job records."}
     skills={};
     for _,row in df.iterrows():
@@ -187,14 +192,16 @@ def explorer_role(role: str = Query(min_length=1), location: str | None = None, 
     for _,r in df[df.get("source_url",pd.Series(index=df.index,dtype=str)).fillna("").ne("")].head(20).iterrows():
         excerpt=str(r.get(excerpt_col))[:700] if excerpt_col and pd.notna(r.get(excerpt_col)) else ""
         excerpts.append({"record_id":r.get("posting_id"),"employer":r.get("employer"),"experience":r.get("experience_band"),"source":r.get("source"),"url":r.get("source_url"),"excerpt":excerpt or "This source record contains role metadata; no job description text was supplied in this table."})
-    employers=df["employer"].dropna().astype(str); employers=employers[employers.str.strip().ne("")]
+    employers=df.get("employer",pd.Series(dtype=str)).dropna().astype(str); employers=employers[employers.str.strip().ne("")]
     return json_safe({"status":"available","role":role,"postings":int(df["posting_id"].nunique()) if "posting_id" in df else int(len(df)),"salary_samples":int(pd.to_numeric(df.get("salary_monthly_inr"),errors="coerce").notna().sum()),"employers":sorted(employers.value_counts().head(15).to_dict().items(),key=lambda x:-x[1]),"skills":top_skills,"records":excerpts,"sources":sorted(df["source"].dropna().astype(str).unique().tolist()) if "source" in df else []})
 
 @app.get("/api/explorer/salary")
-def explorer_salary(role: str | None = None, location: str | None = None, experience: str | None = None):
+def explorer_salary(role: str | None = None, location: str | None = None, experience: str | None = None,
+                  source: str | None = None, sector: str | None = None, query: str | None = None,
+                  exact: bool = True):
     df=load("demand")
     if df.empty:return {"status":"awaiting_data","sample_size":0,"items":[]}
-    df=_filter_records(df,role=role,location=location,experience=experience)
+    df=_filter_records(df,role=role,location=location,experience=experience,source=source,sector=sector,query=query,exact=exact)
     df=df.assign(salary=pd.to_numeric(df.get("salary_monthly_inr"),errors="coerce"),currency=df.get("currency",pd.Series("",index=df.index)).fillna(""))
     df=df[df["salary"].notna() & df["currency"].str.upper().eq("INR")]
     if df.empty:return {"status":"available","sample_size":0,"items":[],"note":"No comparable disclosed monthly INR pay in the selected job records."}
