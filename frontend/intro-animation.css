@@ -1,0 +1,50 @@
+/* GPU-composited intro graphics & exit transitions */
+@keyframes kenBurnsReveal {
+  0% {
+    opacity: 0;
+    transform: scale(1.12) translate3d(-1.5%, 1%, 0);
+    filter: brightness(0.45) saturate(0.85);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.06) translate3d(0, 0, 0);
+    filter: brightness(0.95) saturate(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+    filter: brightness(1) saturate(1);
+  }
+}
+
+@keyframes bridgeArcFlow {
+  0% { stroke-dashoffset: 620; opacity: 0; }
+  18% { opacity: 1; }
+  80% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -120; opacity: 0.75; }
+}
+
+@keyframes orbitSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes exitAperture {
+  0% { clip-path: circle(140% at 50% 50%); opacity: 1; transform: scale(1); }
+  100% { clip-path: circle(0% at 50% 50%); opacity: 0; transform: scale(1.06); }
+}
+
+@keyframes exitCurtainLeft {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-100%); }
+}
+
+@keyframes exitCurtainRight {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(100%); }
+}
+
+.animate-ken-burns { animation: kenBurnsReveal 5.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-bridge-arc { stroke-dasharray: 620; animation: bridgeArcFlow 3.2s ease-out 0.7s infinite; }
+.animate-orbit-slow { transform-origin: center; animation: orbitSpinSlow 24s linear infinite; }
+.animate-exit-aperture { animation: exitAperture 0.85s cubic-bezier(0.76, 0, 0.24, 1) forwards; }
